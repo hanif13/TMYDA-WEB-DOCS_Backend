@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
+import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { syncProjectBudgetUsed } from '../utils/budget.sync';
 
 export const getTransactions = async (req: Request, res: Response) => {
@@ -33,21 +34,7 @@ export const createTransaction = async (req: Request, res: Response) => {
             try {
                 const extension = file.originalname.split('.').pop();
                 const fileName = `fin-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-                const { data, error } = await supabaseAdmin.storage
-                    .from('uploads')
-                    .upload(`finance/${fileName}`, file.buffer, {
-                        contentType: file.mimetype,
-                        upsert: true
-                    });
-
-                if (error) {
-                    console.error("Supabase Storage Error:", error);
-                    throw error;
-                }
-                
-                const { data: { publicUrl } } = supabaseAdmin.storage
-                    .from('uploads')
-                    .getPublicUrl(`finance/${fileName}`);
+                const publicUrl = await uploadFile(`finance/${fileName}`, file.buffer, file.mimetype);
                 
                 slipUrl = publicUrl;
                 console.log("Uploaded Slip URL:", slipUrl);
@@ -101,6 +88,7 @@ export const deleteTransaction = async (req: Request, res: Response) => {
         // Find the transaction first to get projectId before deleting
         const tx = await prisma.transaction.findUnique({ where: { id } });
         await prisma.transaction.delete({ where: { id } });
+        await deleteUnreferencedFiles([tx?.slipUrl]);
 
         // Sync project budgetUsed if it was linked to a project
         if (tx?.projectId) {
@@ -173,21 +161,7 @@ export const updateTransaction = async (req: Request, res: Response) => {
             try {
                 const extension = file.originalname.split('.').pop();
                 const fileName = `fin-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-                const { data, error } = await supabaseAdmin.storage
-                    .from('uploads')
-                    .upload(`finance/${fileName}`, file.buffer, {
-                        contentType: file.mimetype,
-                        upsert: true
-                    });
-
-                if (error) {
-                    console.error("Supabase Storage Error (Update):", error);
-                    throw error;
-                }
-                
-                const { data: { publicUrl } } = supabaseAdmin.storage
-                    .from('uploads')
-                    .getPublicUrl(`finance/${fileName}`);
+                const publicUrl = await uploadFile(`finance/${fileName}`, file.buffer, file.mimetype);
                 
                 slipUrl = publicUrl;
                 console.log("Updated Slip URL:", slipUrl);
@@ -217,6 +191,10 @@ export const updateTransaction = async (req: Request, res: Response) => {
             },
             include: { department: true, project: true }
         });
+
+        if (oldTx.slipUrl && oldTx.slipUrl !== transaction.slipUrl) {
+            await deleteUnreferencedFiles([oldTx.slipUrl]);
+        }
 
         // Sync project budgetUsed for old and new projects
         const projectsToSync = new Set<string>();

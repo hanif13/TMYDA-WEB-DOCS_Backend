@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
+import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 
 export const getCommitteeMembers = async (req: Request, res: Response) => {
     try {
@@ -32,17 +33,7 @@ export const createCommitteeMember = async (req: Request, res: Response) => {
         if (file) {
             const extension = file.originalname.split('.').pop() || 'tmp';
             const fileName = `comm-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`committees/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) throw error;
-            const { data: { publicUrl } } = supabaseAdmin.storage
-                .from('uploads')
-                .getPublicUrl(`committees/${fileName}`);
+            const publicUrl = await uploadFile(`committees/${fileName}`, file.buffer, file.mimetype);
             photoUrl = publicUrl;
         }
 
@@ -84,20 +75,13 @@ export const updateCommitteeMember = async (req: Request, res: Response) => {
         if (order !== undefined) updateData.order = parseInt(order.toString());
         if (req.body.thaiYear !== undefined) updateData.thaiYear = Number(req.body.thaiYear);
 
+        let replacedPhotoUrl: string | null = null;
         if (file) {
+            const prev = await prisma.committeeMember.findUnique({ where: { id }, select: { photoUrl: true } });
+            replacedPhotoUrl = prev?.photoUrl || null;
             const extension = file.originalname.split('.').pop() || 'tmp';
             const fileName = `comm-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`committees/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) throw error;
-            const { data: { publicUrl } } = supabaseAdmin.storage
-                .from('uploads')
-                .getPublicUrl(`committees/${fileName}`);
+            const publicUrl = await uploadFile(`committees/${fileName}`, file.buffer, file.mimetype);
             updateData.photoUrl = publicUrl;
         }
 
@@ -106,7 +90,9 @@ export const updateCommitteeMember = async (req: Request, res: Response) => {
             data: updateData,
             include: { department: true }
         });
-        
+
+        if (replacedPhotoUrl) await deleteUnreferencedFiles([replacedPhotoUrl]);
+
         return res.json(updatedMember);
     } catch (error) {
         console.error("Error updating committee member:", error);
@@ -117,7 +103,8 @@ export const updateCommitteeMember = async (req: Request, res: Response) => {
 export const deleteCommitteeMember = async (req: Request, res: Response) => {
     try {
         const id = req.params.id as string;
-        await prisma.committeeMember.delete({ where: { id } });
+        const deleted = await prisma.committeeMember.delete({ where: { id } });
+        await deleteUnreferencedFiles([deleted.photoUrl]);
         return res.status(204).send();
     } catch (error) {
         console.error("Error deleting committee member:", error);

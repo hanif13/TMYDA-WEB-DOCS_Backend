@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
+import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
 // Removed unused doc-utils as createDocument logic handles numbering
 
 export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
@@ -61,7 +62,11 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
     try {
         const id = req.params.id as string;
         const { requestType, department, requestedBy, fields, status, resultDocId } = req.body;
-        
+
+        const before = fields
+            ? await prisma.documentRequest.findUnique({ where: { id }, select: { fields: true } })
+            : null;
+
         const updatedRequest = await prisma.documentRequest.update({
             where: { id: id as string },
             data: {
@@ -73,7 +78,13 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
                 ...(resultDocId !== undefined && { resultDocId })
             }
         });
-        
+
+        if (before) {
+            const stillUsed = new Set(collectStorageUrls(updatedRequest.fields));
+            const dropped = collectStorageUrls(before.fields).filter(url => !stillUsed.has(url));
+            if (dropped.length > 0) await deleteUnreferencedFiles(dropped);
+        }
+
         return res.json(updatedRequest);
     } catch (error) {
         console.error("Error updating document request:", error);
@@ -87,9 +98,10 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
 export const deleteDocumentRequest = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
-        await prisma.documentRequest.delete({
+        const deleted = await prisma.documentRequest.delete({
             where: { id: id as string }
         });
+        await deleteUnreferencedFiles([deleted.pdfPath, ...collectStorageUrls(deleted.fields)]);
         return res.json({ message: "Document request deleted successfully" });
     } catch (error) {
         console.error("Error deleting document request:", error);

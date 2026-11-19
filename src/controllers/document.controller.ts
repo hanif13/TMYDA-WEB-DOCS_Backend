@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
+import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { generateNextDocNo } from '../lib/doc-utils';
 
 const isUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -126,17 +127,7 @@ export const createDocument = async (req: Request, res: Response) => {
         if (file) {
             const extension = file.originalname.split('.').pop() || 'tmp';
             const fileName = `doc-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`documents/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) throw error;
-            const { data: { publicUrl } } = supabaseAdmin.storage
-                .from('uploads')
-                .getPublicUrl(`documents/${fileName}`);
+            const publicUrl = await uploadFile(`documents/${fileName}`, file.buffer, file.mimetype);
             filePath = publicUrl;
         }
         
@@ -291,21 +282,14 @@ export const updateDocument = async (req: Request, res: Response) => {
         }
 
         console.log("Update Data Prepared:", updateData);
-        
+
+        let replacedFilePath: string | null = null;
         if (file) {
+            const prev = await prisma.document.findUnique({ where: { id }, select: { filePath: true } });
+            replacedFilePath = prev?.filePath || null;
             const extension = file.originalname.split('.').pop() || 'tmp';
             const fileName = `doc-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`documents/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) throw error;
-            const { data: { publicUrl } } = supabaseAdmin.storage
-                .from('uploads')
-                .getPublicUrl(`documents/${fileName}`);
+            const publicUrl = await uploadFile(`documents/${fileName}`, file.buffer, file.mimetype);
             updateData.filePath = publicUrl;
         }
 
@@ -374,7 +358,9 @@ export const updateDocument = async (req: Request, res: Response) => {
                 }
             });
         }
-        
+
+        if (replacedFilePath) await deleteUnreferencedFiles([replacedFilePath]);
+
         return res.json(updatedDoc);
     } catch (error) {
         console.error("Error updating document:", error);
@@ -385,7 +371,8 @@ export const updateDocument = async (req: Request, res: Response) => {
 export const deleteDocument = async (req: Request, res: Response) => {
     try {
         const id = req.params.id as string;
-        await prisma.document.delete({ where: { id } });
+        const deleted = await prisma.document.delete({ where: { id } });
+        await deleteUnreferencedFiles([deleted.filePath]);
         return res.status(204).send();
     } catch (error) {
         console.error("Error deleting document:", error);

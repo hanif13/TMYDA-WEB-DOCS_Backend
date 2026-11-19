@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
+import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { syncAnnualPlanTotalUsed } from '../utils/budget.sync';
 
 export const getAnnualPlans = async (req: Request, res: Response) => {
@@ -164,22 +165,17 @@ export const updateProject = async (req: Request, res: Response) => {
             }
         }
 
+        // Remember current images so we can clean up any the user removed
+        const imagesBefore = bodySummaryImages
+            ? (await prisma.project.findUnique({ where: { id }, select: { summaryImages: true } }))?.summaryImages || []
+            : [];
+
         let summaryImages = undefined;
         if (files && files.length > 0) {
             summaryImages = await Promise.all(files.map(async (file) => {
                 const extension = file.originalname.split('.').pop() || 'tmp';
                 const fileName = `prj-${Date.now()}-${Math.round(Math.random() * 1e9)}.${extension}`;
-                const { data: uploadData, error } = await supabaseAdmin.storage
-                    .from('uploads')
-                    .upload(`projects/${fileName}`, file.buffer, {
-                        contentType: file.mimetype,
-                        upsert: true
-                    });
-
-                if (error) throw error;
-                const { data: { publicUrl } } = supabaseAdmin.storage
-                    .from('uploads')
-                    .getPublicUrl(`projects/${fileName}`);
+                const publicUrl = await uploadFile(`projects/${fileName}`, file.buffer, file.mimetype);
                 return publicUrl;
             }));
         }
@@ -224,7 +220,10 @@ export const updateProject = async (req: Request, res: Response) => {
         if (updated.annualPlanId) {
             await syncAnnualPlanTotalUsed(updated.annualPlanId);
         }
-        
+
+        const removedImages = imagesBefore.filter(url => !updated.summaryImages.includes(url));
+        if (removedImages.length > 0) await deleteUnreferencedFiles(removedImages);
+
         return res.json(updated);
     } catch (error) {
         console.error("Error updating project:", error);
@@ -238,12 +237,17 @@ export const deleteProject = async (req: Request, res: Response) => {
         
         const project = await prisma.project.findUnique({
             where: { id },
-            select: { budget: true, annualPlanId: true }
+            select: { budget: true, annualPlanId: true, summaryImages: true }
         });
 
         if (!project) {
             return res.status(404).json({ error: "Project not found" });
         }
+
+        const linkedSlips = await prisma.transaction.findMany({
+            where: { projectId: id },
+            select: { slipUrl: true }
+        });
 
         // Delete all linked transactions first
         await prisma.transaction.deleteMany({
@@ -255,6 +259,8 @@ export const deleteProject = async (req: Request, res: Response) => {
         });
 
         await syncAnnualPlanTotalUsed(project.annualPlanId);
+
+        await deleteUnreferencedFiles([...project.summaryImages, ...linkedSlips.map(t => t.slipUrl)]);
 
         return res.json({ message: "Project deleted successfully" });
     } catch (error) {

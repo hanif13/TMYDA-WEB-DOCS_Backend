@@ -24,6 +24,7 @@ import path from 'path';
 import activityLogRoutes from './routes/activityLog.routes';
 import eventRoutes from './routes/event.routes';
 import memberRoutes from './routes/member.routes';
+import filesRoutes from './routes/files.routes';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -65,6 +66,9 @@ app.use('/api/transliteration', transliterationRoutes);
 app.use('/api/logs', activityLogRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/members', memberRoutes);
+
+// Stored files (Railway bucket) — public read via signed redirect
+app.use('/files', filesRoutes);
 
 // Serve static files from uploads folder
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));

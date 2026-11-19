@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
 import { authenticateToken } from '../middleware/auth.middleware';
 
 const router = Router();
@@ -41,23 +41,7 @@ router.post('/', authenticateToken as any, upload.array('files', 15), async (req
             const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
             const fileName = `img-${uniqueSuffix}${ext}`;
             
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`images/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) {
-                console.error("Supabase upload error for file", file.originalname, error);
-                throw error;
-            }
-
-            const { data: { publicUrl } } = supabaseAdmin.storage
-                .from('uploads')
-                .getPublicUrl(`images/${fileName}`);
-                
-            urls.push(publicUrl);
+            urls.push(await uploadFile(`images/${fileName}`, file.buffer, file.mimetype));
         }
 
         res.json({ urls });

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { supabaseAdmin } from '../lib/supabase';
+import { uploadFile } from '../lib/file-storage';
+import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import path from 'path';
 
 // ─── PUBLIC: Register a new member (No Auth Required) ─────────
@@ -65,21 +66,11 @@ export const registerMember = async (req: Request, res: Response) => {
             const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
             const fileName = `member-${uniqueSuffix}${ext}`;
 
-            const { data, error } = await supabaseAdmin.storage
-                .from('uploads')
-                .upload(`members/${fileName}`, file.buffer, {
-                    contentType: file.mimetype,
-                    upsert: true
-                });
-
-            if (error) {
-                console.error('Supabase upload error for member photo:', error);
+            try {
+                photoUrl = await uploadFile(`members/${fileName}`, file.buffer, file.mimetype);
+            } catch (error) {
+                console.error('Upload error for member photo:', error);
                 // Don't fail the whole registration, just skip the photo
-            } else {
-                const { data: { publicUrl } } = supabaseAdmin.storage
-                    .from('uploads')
-                    .getPublicUrl(`members/${fileName}`);
-                photoUrl = publicUrl;
             }
         }
 
@@ -257,7 +248,8 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
 export const deleteMember = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        await prisma.member.delete({ where: { id: id as string } });
+        const deleted = await prisma.member.delete({ where: { id: id as string } });
+        await deleteUnreferencedFiles([deleted.photoUrl]);
         return res.status(204).send();
     } catch (error) {
         console.error('Error deleting member:', error);
