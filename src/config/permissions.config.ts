@@ -53,6 +53,13 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
         ],
     },
     {
+        groupLabel: 'จัดการเว็บไซต์หลัก',
+        permissions: [
+            { key: 'website.view', label: 'เว็บไซต์หลัก — ดู', type: 'view' },
+            { key: 'website.edit', label: 'เว็บไซต์หลัก — จัดการ (ข่าว/ประกาศ/แบนเนอร์/หน้าแรก)', type: 'edit' },
+        ],
+    },
+    {
         groupLabel: 'ระบบ',
         permissions: [
             { key: 'users.view', label: 'ผู้ใช้งาน — ดู', type: 'view' },
@@ -82,6 +89,7 @@ export const ROLE_PRESETS: Record<string, string[]> = {
         'projects.view', 'projects.edit',
         'income_expense.view', // View only
         'members.view', 'members.edit',
+        'website.view', 'website.edit',
     ],
     FINANCE: [
         'dashboard.view',

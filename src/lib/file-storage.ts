@@ -61,6 +61,11 @@ export async function signedDownloadUrl(path: string, expiresInSeconds = 3600): 
 /** Delete files by their path inside the bucket. */
 export async function removeFiles(paths: string[]): Promise<void> {
     if (paths.length === 0) return;
+    // Local development shares the production bucket — never delete from there.
+    if (process.env.STORAGE_DELETE_DISABLED === 'true') {
+        console.log('[file-storage] delete skipped (STORAGE_DELETE_DISABLED):', paths);
+        return;
+    }
     if (s3) {
         await s3.send(new DeleteObjectsCommand({
             Bucket: process.env.S3_BUCKET,

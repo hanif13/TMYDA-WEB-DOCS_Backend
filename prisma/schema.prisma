@@ -218,7 +218,7 @@ model ActivityLog {
 }
 
 model Event {
-  id           String     @id @default(uuid())
+  id           String    @id @default(uuid())
   title        String
   departmentId String
   date         DateTime
@@ -226,67 +226,124 @@ model Event {
   location     String?
   description  String?
   color        String?
-  thaiYear     Int        @default(2569)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  thaiYear     Int       @default(2569)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
-  department   Department @relation(fields: [departmentId], references: [id])
+  department Department @relation(fields: [departmentId], references: [id])
 
   @@index([thaiYear])
   @@index([date])
 }
 
 model Member {
-  id               String    @id @default(uuid())
+  id String @id @default(uuid())
 
   // 1. ข้อมูลส่วนตัว
-  fullName         String                          // ชื่อ-สกุล
-  nickname         String?                         // ชื่อเล่น
-  birthDate        DateTime?                       // วัน/เดือน/ปีเกิด
-  age              Int?                            // อายุ
-  bloodType        String?                         // กรุ๊ปเลือด
+  fullName  String // ชื่อ-สกุล
+  nickname  String? // ชื่อเล่น
+  birthDate DateTime? // วัน/เดือน/ปีเกิด
+  age       Int? // อายุ
+  bloodType String? // กรุ๊ปเลือด
 
   // 2. ข้อมูลติดต่อ
-  address          String?                         // ที่อยู่ตามทะเบียนบ้าน
-  phoneNumber      String                          // เบอร์โทรติดต่อ
-  email            String?                         // E-mail
-  facebook         String?                         // Facebook
-  lineId           String?                         // ID Line
-  emergencyContact String?                         // ข้อมูลคนที่สามารถติดต่อได้ยามฉุกเฉิน
+  address          String? // ที่อยู่ตามทะเบียนบ้าน
+  phoneNumber      String // เบอร์โทรติดต่อ
+  email            String? // E-mail
+  facebook         String? // Facebook
+  lineId           String? // ID Line
+  emergencyContact String? // ข้อมูลคนที่สามารถติดต่อได้ยามฉุกเฉิน
 
   // 3. การศึกษา
-  education        String?                         // สำเร็จการศึกษาสูงสุด
-  institution      String?                         // ชื่อสถานศึกษา/สถาบัน
-  fieldOfStudy     String?                         // สายการเรียน/คณะ/สาขาวิชา
+  education    String? // สำเร็จการศึกษาสูงสุด
+  institution  String? // ชื่อสถานศึกษา/สถาบัน
+  fieldOfStudy String? // สายการเรียน/คณะ/สาขาวิชา
 
   // 4. อาชีพ/ข้อมูลครอบครัว
-  occupation       String?                         // อาชีพปัจจุบัน
-  workplace        String?                         // ชื่อสถานประกอบการ/สถานศึกษา
-  workProvince     String?                         // จังหวัด สถานศึกษาหรือที่ทำงาน
-  maritalStatus    String?                         // สถานะ: โสด, แต่งงานแล้ว, หย่าร้าง
-  childrenBoys     Int?                            // จำนวนลูกชาย
-  childrenGirls    Int?                            // จำนวนลูกหญิง
-  childrenAges     String?                         // อายุปัจจุบันของลูก
+  occupation    String? // อาชีพปัจจุบัน
+  workplace     String? // ชื่อสถานประกอบการ/สถานศึกษา
+  workProvince  String? // จังหวัด สถานศึกษาหรือที่ทำงาน
+  maritalStatus String? // สถานะ: โสด, แต่งงานแล้ว, หย่าร้าง
+  childrenBoys  Int? // จำนวนลูกชาย
+  childrenGirls Int? // จำนวนลูกหญิง
+  childrenAges  String? // อายุปัจจุบันของลูก
 
   // 5. ความเกี่ยวข้องกับกลุ่มองค์กร
-  knowFrom         String?                         // รู้จักกลุ่มองค์กรจากไหน
-  activities       Json?                           // เคยเข้าร่วมกิจกรรมใดบ้าง (JSON)
+  knowFrom   String? // รู้จักกลุ่มองค์กรจากไหน
+  activities Json? // เคยเข้าร่วมกิจกรรมใดบ้าง (JSON)
 
   // 6. ข้อมูลเพิ่มเติม
-  skills           String?                         // ทักษะหรือความสามารถพิเศษ
-  interests        String?                         // ความสนใจพิเศษ
+  skills    String? // ทักษะหรือความสามารถพิเศษ
+  interests String? // ความสนใจพิเศษ
 
   // 7. รูปโปรไฟล์
-  photoUrl         String?                         // รูปภาพ (ไม่บังคับ)
+  photoUrl String? // รูปภาพ (ไม่บังคับ)
 
   // ระบบ
-  status           String    @default("รอตรวจสอบ")  // สถานะการอนุมัติ
-  note             String?                         // หมายเหตุจาก Admin
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  status    String   @default("รอตรวจสอบ") // สถานะการอนุมัติ
+  note      String? // หมายเหตุจาก Admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([status])
   @@index([createdAt])
   @@index([workProvince])
 }
 
+// ════════════════════════════════════════════════════════════
+// เว็บไซต์หลัก (เว็บประชาสัมพันธ์) — managed from "จัดการเว็บไซต์หลัก"
+// ════════════════════════════════════════════════════════════
+
+// ข่าวประชาสัมพันธ์ / กิจกรรม
+model SiteNews {
+  id          String    @id @default(uuid())
+  slug        String    @unique
+  title       String
+  department  String // หน่วยงานที่แสดงบนเว็บ (ใช้กรองข่าว)
+  excerpt     String? // คำโปรย 1–2 บรรทัด
+  content     String? // เนื้อหา (ข้อความหลายย่อหน้า)
+  coverUrl    String?
+  images      String[]  @default([]) // อัลบั้มภาพ
+  isPublished Boolean   @default(false)
+  isPinned    Boolean   @default(false) // ปักหมุดไว้บนสุด
+  publishedAt DateTime?
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([isPublished, publishedAt])
+  @@index([department])
+}
+
+// คำประกาศ / แถลงการณ์ (มีไฟล์ PDF)
+model SiteAnnouncement {
+  id          String   @id @default(uuid())
+  number      String // เช่น ประกาศที่ 003/2569
+  title       String
+  date        DateTime
+  pdfUrl      String?
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, date])
+}
+
+// ภาพแบนเนอร์หน้าแรก (Carousel)
+model SiteBanner {
+  id        String   @id @default(uuid())
+  title     String?
+  imageUrl  String
+  linkUrl   String?
+  order     Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ค่าตั้งของเว็บ (หน้าแรก, แถบกิจกรรมเด่น, ข้อมูลติดต่อ) แบบ key → JSON
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

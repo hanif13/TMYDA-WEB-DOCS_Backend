@@ -23,6 +23,9 @@ async function countReferences(path: string): Promise<number> {
           + (SELECT count(*) FROM "CommitteeMember" WHERE "photoUrl" LIKE ${pattern})
           + (SELECT count(*) FROM "Member" WHERE "photoUrl" LIKE ${pattern})
           + (SELECT count(*) FROM "DocumentRequest" WHERE coalesce("pdfPath", '') || ' ' || "fields"::text LIKE ${pattern})
+          + (SELECT count(*) FROM "SiteNews" WHERE coalesce("coverUrl", '') || ' ' || array_to_string("images", ' ') LIKE ${pattern})
+          + (SELECT count(*) FROM "SiteAnnouncement" WHERE "pdfUrl" LIKE ${pattern})
+          + (SELECT count(*) FROM "SiteBanner" WHERE "imageUrl" LIKE ${pattern})
           AS n
     `);
     return Number(rows[0]?.n ?? 0);
