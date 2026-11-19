@@ -320,3 +320,13 @@ export const publicAnnouncements = async (_req: Request, res: Response) => {
         res.json(await prisma.siteAnnouncement.findMany({ where: { isPublished: true }, orderBy: { date: 'desc' }, select: { id: true, number: true, title: true, date: true, pdfUrl: true } }));
     } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
 };
+
+export const publicAnnouncementDetail = async (req: Request, res: Response) => {
+    try {
+        const select = { id: true, number: true, title: true, date: true, pdfUrl: true } as const;
+        const item = await prisma.siteAnnouncement.findFirst({ where: { id: String(req.params.id), isPublished: true }, select });
+        if (!item) return res.status(404).json({ error: 'ไม่พบประกาศนี้' });
+        const others = await prisma.siteAnnouncement.findMany({ where: { isPublished: true, id: { not: item.id } }, orderBy: { date: 'desc' }, take: 5, select });
+        res.json({ ...item, others });
+    } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
+};

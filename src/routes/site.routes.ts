@@ -41,3 +41,4 @@ sitePublicRoutes.get('/settings', site.publicSettings);
 sitePublicRoutes.get('/news', site.publicNewsList);
 sitePublicRoutes.get('/news/:slug', site.publicNewsDetail);
 sitePublicRoutes.get('/announcements', site.publicAnnouncements);
+sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
