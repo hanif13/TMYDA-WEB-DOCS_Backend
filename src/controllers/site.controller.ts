@@ -425,3 +425,70 @@ export const setRegistryAnnouncementVisibility = async (req: AuthRequest, res: R
         res.json({ updated: ids.length });
     } catch (e) { fail(res, e, 'บันทึกไม่สำเร็จ'); }
 };
+
+// ─── Move a post between the news page and the knowledge pages ─────────────
+// One posting place in web 2: the writer picks the page. A post put on the wrong page
+// (e.g. a reminder imported from Facebook into news) is moved here; nothing is lost
+// (images, video and the source link go along).
+const ARTICLE_CATEGORIES = ['academic', 'encyclopedia', 'biography', 'youth-advice'];
+const ARTICLE_TONE: Record<string, string> = { academic: 'amber', encyclopedia: 'sky', biography: 'violet', 'youth-advice': 'pink' };
+
+async function freeSlug(taken: (s: string) => Promise<boolean>, slug: string) {
+    if (!(await taken(slug))) return slug;
+    for (let i = 2; i < 100; i++) if (!(await taken(`${slug}-${i}`))) return `${slug}-${i}`;
+    return `${slug}-${Date.now()}`;
+}
+
+/** POST /api/site/news/:id/move  body: { category } → becomes a knowledge article */
+export const moveNewsToKnowledge = async (req: AuthRequest, res: Response) => {
+    try {
+        const category = String(req.body?.category ?? '');
+        if (!ARTICLE_CATEGORIES.includes(category)) return res.status(400).json({ error: 'เลือกหมวดของศูนย์เนื้อหาวิชาการ' });
+        const n = await prisma.siteNews.findUnique({ where: { id: String(req.params.id) } });
+        if (!n) return res.status(404).json({ error: 'ไม่พบข่าวนี้' });
+        const words = (n.content ?? '').replace(/\s+/g, '').length;
+        const article = await prisma.$transaction(async tx => {
+            const slug = await freeSlug(async s => !!(await tx.siteContent.findUnique({ where: { type_slug: { type: 'article', slug: s } } })), n.slug);
+            const created = await tx.siteContent.create({
+                data: {
+                    type: 'article', slug, category, title: n.title, coverUrl: n.coverUrl, isPublished: n.isPublished,
+                    date: n.publishedAt ?? n.createdAt, createdBy: n.createdBy,
+                    data: {
+                        excerpt: n.excerpt ?? '', body: n.content ?? '', author: n.department, tags: [], tone: ARTICLE_TONE[category],
+                        readMinutes: Math.max(1, Math.round(words / 600)), views: 0,
+                        images: n.images, videoUrl: n.videoUrl, sourceUrl: n.sourceUrl, department: n.department, isPinned: n.isPinned,
+                    },
+                },
+            });
+            await tx.siteNews.delete({ where: { id: n.id } });
+            return created;
+        });
+        res.json({ ok: true, type: 'article', id: article.id, slug: article.slug, category });
+    } catch (e) { fail(res, e, 'ย้ายไปศูนย์เนื้อหาวิชาการไม่สำเร็จ'); }
+};
+
+/** POST /api/site/content/:id/move-to-news  body: { department? } → a knowledge article becomes news */
+export const moveArticleToNews = async (req: AuthRequest, res: Response) => {
+    try {
+        const a = await prisma.siteContent.findUnique({ where: { id: String(req.params.id) } });
+        if (!a || a.type !== 'article') return res.status(404).json({ error: 'ไม่พบบทความนี้' });
+        const d = (a.data ?? {}) as Record<string, any>;
+        const department = String(req.body?.department || d.department || '').trim();
+        if (!department) return res.status(400).json({ error: 'เลือกหน่วยงานของข่าว' });
+        const sourceUrl = typeof d.sourceUrl === 'string' && d.sourceUrl ? d.sourceUrl : null;
+        const news = await prisma.$transaction(async tx => {
+            const slug = await freeSlug(async s => !!(await tx.siteNews.findUnique({ where: { slug: s } })), a.slug);
+            const clash = sourceUrl ? await tx.siteNews.findUnique({ where: { sourceUrl } }) : null;
+            const created = await tx.siteNews.create({
+                data: {
+                    slug, title: a.title, department, excerpt: d.excerpt || null, content: d.body || null, coverUrl: a.coverUrl,
+                    images: Array.isArray(d.images) ? d.images : [], videoUrl: d.videoUrl || null, sourceUrl: clash ? null : sourceUrl,
+                    isPublished: a.isPublished, isPinned: !!d.isPinned, publishedAt: a.date ?? a.createdAt, createdBy: a.createdBy,
+                },
+            });
+            await tx.siteContent.delete({ where: { id: a.id } });
+            return created;
+        });
+        res.json({ ok: true, type: 'news', id: news.id, slug: news.slug });
+    } catch (e) { fail(res, e, 'ย้ายไปข่าวประชาสัมพันธ์ไม่สำเร็จ'); }
+};

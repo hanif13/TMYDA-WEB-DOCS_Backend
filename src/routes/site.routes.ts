@@ -17,6 +17,8 @@ siteAdminRoutes.get('/news', ...view, site.listNews);
 siteAdminRoutes.post('/news', ...edit, site.createNews);
 siteAdminRoutes.put('/news/:id', ...edit, site.updateNews);
 siteAdminRoutes.delete('/news/:id', ...edit, site.deleteNews);
+siteAdminRoutes.post('/news/:id/move', ...edit, site.moveNewsToKnowledge);
+siteAdminRoutes.post('/content/:id/move-to-news', ...edit, site.moveArticleToNews);
 
 siteAdminRoutes.get('/announcements', ...view, site.listAnnouncements);
 siteAdminRoutes.post('/announcements', ...edit, site.createAnnouncement);
