@@ -48,16 +48,16 @@ const LETTERHEAD: Record<Exclude<Letterhead, 'none'>, () => string> = {
     group: () => asset('letterhead-group.png', 'image/png'),
 };
 
-/** @font-face rules for TH Sarabun New (falls back to TH Sarabun PSK file names). */
+/** @font-face rules for TH SarabunPSK (DIP & SIPA national font, license in assets/pdf). */
 export function fontFaces() {
     const faces: [string, number, string][] = [
-        ['THSarabunNew.ttf', 400, 'normal'], ['THSarabunNew-Bold.ttf', 700, 'normal'],
-        ['THSarabunNew-Italic.ttf', 400, 'italic'], ['THSarabunNew-BoldItalic.ttf', 700, 'italic'],
+        ['THSarabunPSK.ttf', 400, 'normal'], ['THSarabunPSK-Bold.ttf', 700, 'normal'],
+        ['THSarabunPSK-Italic.ttf', 400, 'italic'], ['THSarabunPSK-BoldItalic.ttf', 700, 'italic'],
     ];
     return faces
         .map(([file, weight, style]) => [asset(file, 'font/ttf'), weight, style] as const)
         .filter(([src]) => src)
-        .map(([src, weight, style]) => `@font-face{font-family:'TH Sarabun New';src:url(${src}) format('truetype');font-weight:${weight};font-style:${style};}`)
+        .map(([src, weight, style]) => `@font-face{font-family:'TH SarabunPSK';src:url(${src}) format('truetype');font-weight:${weight};font-style:${style};}`)
         .join('\n');
 }
 
@@ -92,7 +92,7 @@ ${BASE_CSS}
                  <img src="${lh}" style="display:block;width:21cm;height:auto;margin:0;" /></div>`
             : '<span></span>';
         const footer = opts.pageNumbers
-            ? `<div style="width:100%;font-size:12pt;font-family:'TH Sarabun New',sans-serif;text-align:right;padding:0 ${right}cm 0.6cm 0;"><span class="pageNumber"></span></div>`
+            ? `<div style="width:100%;font-size:12pt;font-family:'TH SarabunPSK',sans-serif;text-align:right;padding:0 ${right}cm 0.6cm 0;"><span class="pageNumber"></span></div>`
             : '<span></span>';
         const pdf = await page.pdf({
             format: 'A4',
@@ -108,12 +108,12 @@ ${BASE_CSS}
     }
 }
 
-// Shared document styles. 1 tab = 1.27cm (Word default); 16pt TH Sarabun New, single spacing;
+// Shared document styles. 1 tab = 1.27cm (Word default); 16pt TH SarabunPSK, single spacing;
 // "ขนาด 8" gaps = 8pt after a paragraph.
 const BASE_CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: 'TH Sarabun New', 'Thonburi', sans-serif; font-size: 16pt; line-height: 1.12; color: #000;
+body { font-family: 'TH SarabunPSK', 'Thonburi', sans-serif; font-size: 16pt; line-height: 1.12; color: #000;
   -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 p { margin: 0; }
 .gap8 { margin-bottom: 8pt; } .gap16 { margin-bottom: 16pt; } .gap24 { margin-bottom: 24pt; }

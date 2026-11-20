@@ -50,6 +50,13 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
         ],
     },
     {
+        groupLabel: 'งานสื่อประชาสัมพันธ์',
+        permissions: [
+            { key: 'media.submit', label: 'ส่งตรวจงานสื่อประชาสัมพันธ์', type: 'edit' },
+            { key: 'media.review', label: 'ตรวจ/อนุมัติงานสื่อ และจัดตารางการลงสื่อ', type: 'edit' },
+        ],
+    },
+    {
         groupLabel: 'กลุ่มงานการเงินและบัญชี',
         permissions: [
             { key: 'income_expense.view', label: 'รายรับ-รายจ่าย — ดู', type: 'view' },

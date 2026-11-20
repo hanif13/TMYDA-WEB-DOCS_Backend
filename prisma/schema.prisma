@@ -27,6 +27,8 @@ model User {
   documentRequests DocumentRequest[] @relation("UserRequests")
   approvalSteps    ApprovalStep[]    @relation("StepAssignee")
   approvalActions  ApprovalStep[]    @relation("StepActor")
+  mediaPosts       MediaPost[]       @relation("MediaRequester")
+  mediaReviews     MediaPost[]       @relation("MediaReviewer")
   department       Department?       @relation(fields: [departmentId], references: [id])
   activityLogs     ActivityLog[]
 }
@@ -502,4 +504,33 @@ model SiteEmailLog {
 
   @@index([createdAt])
   @@index([memberId])
+}
+
+// งานสื่อประชาสัมพันธ์: ส่งตรวจเนื้อหา รูปแบบ และวันเวลาลงก่อนเผยแพร่ (กันโพสต์ชนกัน)
+// status: draft | pending (รอตรวจ) | approved | returned (ส่งกลับแก้ไข) | published
+model MediaPost {
+  id             String    @id @default(uuid())
+  title          String
+  department     String
+  channels       String[]
+  format         String
+  content        String    @db.Text
+  attachmentUrls String[]  @default([])
+  link           String?
+  publishAt      DateTime
+  status         String    @default("draft")
+  note           String?
+  requestedById  String
+  requestedBy    User      @relation("MediaRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedById   String?
+  reviewedBy     User?     @relation("MediaReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt     DateTime?
+  submittedAt    DateTime?
+  publishedAt    DateTime?
+  publishedUrl   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([publishAt])
+  @@index([status])
 }

@@ -1,7 +1,7 @@
 // ============================================================
 // Official document templates (HTML) for every request type in "ส่งคำขอเอกสาร".
 // Layout follows the organisation's Word templates (ตัวอย่างเอกสาร):
-//   TH Sarabun New 16pt · single spacing · 8pt after paragraphs · 1 tab = 1.27cm ·
+//   TH SarabunPSK 16pt · single spacing · 8pt after paragraphs · 1 tab = 1.27cm ·
 //   date / closing / signature at 7 tabs (8.89cm) · first-line indent 1 tab.
 // ============================================================
 import type { PageOptions } from './render';
@@ -19,6 +19,7 @@ export type DocInput = {
     signer?: Person | null;        // signer of letters / announcements / orders
     requester?: Person | null;     // writer of budget documents and projects
     approvals?: Approval[];        // approval boxes (budget claim, budget report, project)
+    evidence?: string[];           // e.g. transfer slips, added as the last page
 };
 
 export type Built = { html: string; page: PageOptions };
@@ -26,6 +27,7 @@ export type Built = { html: string; page: PageOptions };
 // ─── Type ids ↔ Thai labels (DocumentRequest.requestType stores the label) ───
 export const DOC_TYPES: Record<string, string> = {
     project_doc: 'ใบโครงการ',
+    small_project: 'ใบโครงการขนาดเล็ก',
     final_report: 'รายงานผลการดำเนินโครงการ',
     announcement: 'เอกสารประกาศต่าง ๆ',
     appointment: 'เอกสารคำสั่งแต่งตั้ง',
@@ -74,12 +76,24 @@ function signBlock(p: Person | null | undefined, opts: { closing?: string; label
 </div>`;
 }
 
-/** Two- or three-column box of approvers (ผู้ตรวจ / ผู้อนุมัติ …). */
+/** Approver boxes, two per row (ผู้ตรวจ / ผู้อนุมัติ …). */
 function approvalTable(items: Approval[]) {
     if (!items.length) return '';
-    const cells = items.map(a => `<td style="width:${100 / items.length}%;text-align:center;padding:6pt">
-        <p>${esc(a.role)}</p>${signBlock(a.person, { dotted: true, withDate: true })}</td>`).join('');
-    return `<table class="keep" style="margin-top:12pt"><tr>${cells}</tr></table>`;
+    const rows: Approval[][] = [];
+    for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+    const cell = (a: Approval) => `<td style="width:50%;text-align:center;padding:6pt">
+        <p>${esc(a.role)}</p>${signBlock(a.person, { dotted: true, withDate: true })}</td>`;
+    return `<table style="margin-top:12pt">${rows.map(r => `<tr class="keep">${r.map(cell).join('')}${r.length === 1 ? '<td style="border:0"></td>' : ''}</tr>`).join('')}</table>`;
+}
+
+/** Last page with evidence images (transfer slips). */
+function evidencePage(urls: string[] | undefined, title = 'หลักฐานการโอนเงิน') {
+    const imgs = (urls ?? []).filter(u => /^(https?:|data:image)/.test(u));
+    if (!imgs.length) return '';
+    return `<div class="page-break"></div><p class="center b gap8">${esc(title)}</p>
+<div class="photos" style="grid-template-columns:1fr">${imgs.map(u => /\.pdf($|\?)/i.test(u)
+        ? `<p>ไฟล์แนบ: ${esc(u)}</p>`
+        : `<img src="${esc(u)}" alt="" style="height:auto;max-height:20cm;object-fit:contain;border:0">`).join('')}</div>`;
 }
 
 /** "ที่ / เรื่อง / เรียน" style row with the value aligned at the next tab stop. */
@@ -114,7 +128,7 @@ function letter(input: DocInput): Built {
 <p class="at-tab7 gap8">${esc(thaiDate(input.issuedAt ?? new Date()))}</p>
 ${labelRow('เรื่อง', txt(f.subject))}
 ${labelRow('เรียน', to.length ? to.map(txt).join('<br>') : '')}
-${attachments ? labelRow('สิ่งที่แนบมาด้วย', txt(attachments), 3.81) : ''}
+${attachments ? labelRow('สิ่งที่แนบมาด้วย', txt(attachments), 2.54) : ''}
 ${paragraphs(f.paragraphs)}
 ${f.conclusion ? `<p class="indent justify gap8">${txt(f.conclusion)}</p>` : ''}
 <p class="indent gap16">${id === 'permission_parent' ? 'จึงเรียนมาเพื่อทราบและพิจารณา' : id === 'cert_conduct' ? 'จึงเรียนมาเพื่อโปรดทราบ' : 'จึงเรียนมาเพื่อโปรดทราบและพิจารณา'}</p>
@@ -206,7 +220,8 @@ ${approvalTable(approvals)}
 <p class="gap8">รายละเอียดค่าใช้จ่าย มีดังนี้</p>
 <table><tr><th style="width:1.2cm">ที่</th><th>รายการ</th><th style="width:3.6cm">จำนวนเงิน (บาท)</th><th style="width:2.8cm">หมายเหตุ</th></tr>
 ${items.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.title)}</td><td class="c">${money(r.amount)}</td><td>${txt(r.note ?? '')}</td></tr>`).join('')}
-<tr><th colspan="2">รวมเป็นเงินทั้งสิ้น<br><span style="font-weight:400">${esc(bahtText(total))}</span></th><th>${money(total)}</th><th></th></tr></table>`;
+<tr><th colspan="2">รวมเป็นเงินทั้งสิ้น<br><span style="font-weight:400">${esc(bahtText(total))}</span></th><th>${money(total)}</th><th></th></tr></table>
+${evidencePage(input.evidence)}`;
     return { html: body, page: FORM_PAGE };
 }
 
@@ -244,7 +259,8 @@ ${spent.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.i
 <table><tr><th style="width:1.2cm">ที่</th><th>รายการ</th><th style="width:3.6cm">จำนวนเงิน (บาท)</th></tr>
 ${sources.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.source)}</td><td class="c">${money(r.amount)}</td></tr>`).join('')}
 <tr><th colspan="2">รวมเป็นเงินทั้งสิ้น ${esc(bahtText(sourceTotal))}</th><th>${money(sourceTotal)}</th></tr></table>
-${photos.length ? `<div class="page-break"></div><p class="center b gap8">หลักฐานการใช้จ่าย</p><div class="photos">${photos.map((p, i) => `<div><img src="${esc(p)}" alt=""><p class="center">รูปที่ ${i + 1}</p></div>`).join('')}</div>` : ''}`;
+${photos.length ? `<div class="page-break"></div><p class="center b gap8">หลักฐานการใช้จ่าย</p><div class="photos">${photos.map((p, i) => `<div><img src="${esc(p)}" alt=""><p class="center">รูปที่ ${i + 1}</p></div>`).join('')}</div>` : ''}
+${evidencePage(input.evidence)}`;
     return { html: body, page: FORM_PAGE };
 }
 
@@ -352,12 +368,46 @@ ${photos.length ? `<div class="page-break"></div><p class="center b gap8">ภา
     return { html: body, page: { ...FORM_PAGE, margins: [4.3, 2.54, 2.54, 2.54] } };
 }
 
+// ─── Small project (ใบโครงการขนาดเล็ก) — one or two pages ─────
+function smallProject(input: DocInput): Built {
+    const f = input.fields;
+    const items = list(f.budgetItems).filter((t: any) => t && t.title);
+    const total = items.reduce((s: number, r: any) => s + num(r.amount), 0);
+    const leader: Person = input.requester ?? { name: f.leaderName, position: 'ผู้รับผิดชอบโครงการ' };
+    const approvals = input.approvals ?? [{ role: 'ผู้รับผิดชอบโครงการ', person: leader }, { role: 'ผู้อนุมัติโครงการ', person: null }];
+    const info = (label: string, value: string) => `<div class="row"><div class="label b" style="width:3.81cm">${esc(label)}</div><div class="value">${value}</div></div>`;
+    const body = `${draftMark(input.draft)}
+<p class="center b gap8">ใบโครงการขนาดเล็ก</p>
+${input.docNo ? `<p class="right gap8">${esc(input.docNo)}</p>` : ''}
+${info('ชื่อโครงการ', txt(f.projectName))}
+${info('หน่วยงาน', txt([f.departmentOrg, f.departmentSub].filter(Boolean).join(' ')))}
+${info('ผู้รับผิดชอบ', txt(f.leaderName))}
+${info('วันที่ดำเนินการ', txt(f.period))}
+${info('สถานที่', txt(f.location))}
+${info('ผู้เข้าร่วม', txt(f.participants))}
+<hr style="border:0;border-top:1.5px solid #000;margin:6pt 0 8pt">
+<p class="b">1. วัตถุประสงค์</p>
+<div class="gap8">${strs(f.objectives).map((o, i) => `<p style="padding-left:1.27cm">1.${i + 1} ${txt(o)}</p>`).join('') || '<p style="padding-left:1.27cm">-</p>'}</div>
+<p class="b">2. กิจกรรม</p>
+<div class="gap8">${strs(f.activities).map((o, i) => `<p style="padding-left:1.27cm">2.${i + 1} ${txt(o)}</p>`).join('') || '<p style="padding-left:1.27cm">-</p>'}</div>
+<p class="b gap8">3. งบประมาณ</p>
+${items.length ? `<table class="gap8"><tr><th style="width:1.2cm">ที่</th><th>รายการ</th><th style="width:3.6cm">จำนวนเงิน (บาท)</th></tr>
+${items.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.title)}</td><td class="c">${money(r.amount)}</td></tr>`).join('')}
+<tr><th colspan="2">รวมเป็นเงินทั้งสิ้น ${esc(bahtText(total))}</th><th>${money(total)}</th></tr></table>` : '<p class="gap8" style="padding-left:1.27cm">ไม่ใช้งบประมาณ</p>'}
+<p class="b">4. ผลที่คาดว่าจะได้รับ</p>
+${paragraphs(String(f.expectedResult ?? '').split(/\n/))}
+<p class="b gap8">5. การอนุมัติโครงการ</p>
+${approvalTable(approvals)}`;
+    return { html: body, page: { ...LETTER_PAGE, pageNumbers: true } };
+}
+
 // ─── Entry point ──────────────────────────────────────────────
 export function buildDocument(input: DocInput): Built {
     switch (typeId(input.type)) {
         case 'budget_claim': return budgetClaim(input);
         case 'budget_report': return budgetReport(input);
         case 'project_doc': return project(input);
+        case 'small_project': return smallProject(input);
         case 'final_report': return finalReport(input);
         case 'announcement': return announcement(input, 'announcement');
         case 'appointment': return announcement(input, 'appointment');

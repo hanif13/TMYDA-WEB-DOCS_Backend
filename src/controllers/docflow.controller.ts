@@ -1,14 +1,14 @@
 // ============================================================
-// Endpoints for generated documents and signing (see lib/docflow.ts)
+// Endpoints for generated documents, signing and approval chains (see lib/docflow.ts)
 // ============================================================
 import { Response } from 'express';
 import path from 'path';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { hasPermission } from '../config/permissions.config';
-import { uploadFile } from '../lib/file-storage';
+import { storagePathFromUrl, uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import { SIGNER_FLOW, issueRequest, renderRequest } from '../lib/docflow';
+import { ROLE_PERMISSION, SIGNER_FLOW, chainOf, deptName, issueRequest, renderRequest } from '../lib/docflow';
 import { typeId } from '../lib/pdf/templates';
 
 const fail = (res: Response, err: unknown, msg: string) => {
@@ -17,19 +17,36 @@ const fail = (res: Response, err: unknown, msg: string) => {
 };
 const can = (req: AuthRequest, perm: string) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], perm);
 const isAdmin = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+const userCan = (u: { role: string; permissions: string[] }, perm: string) => u.role === 'SUPER_ADMIN' || hasPermission(u.permissions, perm);
 
 function sendPdf(res: Response, pdf: Buffer, name: string) {
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}.pdf`, 'Cache-Control': 'no-store' });
     res.send(pdf);
 }
 
-/** Who may see a request: its writer, anyone assigned a step on it, admins and document staff. */
+/** The department name of the signed-in user (for หัวหน้าหน่วย scope). */
+async function myDepartment(req: AuthRequest) {
+    const u = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { department: { select: { name: true } } } });
+    return u?.department?.name ?? null;
+}
+
+/** May this user act on this step? (assigned person, or holder of the step's permission; หัวหน้าหน่วย only for own department) */
+async function mayAct(req: AuthRequest, step: { role: string; assigneeId: string | null }, requestDept: string) {
+    if (step.assigneeId) return step.assigneeId === req.user!.userId;
+    const perm = ROLE_PERMISSION[step.role];
+    if (!perm || !hasPermission(req.user?.permissions ?? [], perm)) return false; // explicit permission, even for admins
+    if (step.role === 'unit_head') return (await myDepartment(req)) === deptName(requestDept);
+    return true;
+}
+
+/** Who may see a request: its writer, anyone who can act on one of its steps, admins and document staff. */
 async function loadVisible(req: AuthRequest, id: string) {
     const r = await prisma.documentRequest.findUnique({ where: { id }, include: { steps: { orderBy: { step: 'asc' } } } });
     if (!r) return null;
     const me = req.user!.userId;
-    const ok = isAdmin(req) || can(req, 'documents.edit') || r.requestedById === me || r.steps.some(s => s.assigneeId === me);
-    return ok ? r : null;
+    if (isAdmin(req) || can(req, 'documents.edit') || r.requestedById === me || r.steps.some(s => s.assigneeId === me || s.actorId === me)) return r;
+    for (const s of r.steps) if (s.status === 'pending' && await mayAct(req, s, r.department)) return r;
+    return null;
 }
 
 // ─── Preview while filling the form (nothing is saved) ────────
@@ -60,79 +77,130 @@ export const requestPdf = async (req: AuthRequest, res: Response) => {
     } catch (e) { fail(res, e, 'สร้างเอกสารไม่สำเร็จ'); }
 };
 
-// ─── Send to the signer (also used to resubmit after "ส่งกลับแก้ไข") ─
-export const submitForSigning = async (req: AuthRequest, res: Response) => {
+// ─── Submit (or resubmit after "ส่งกลับแก้ไข") ──────────────────
+export const submitRequest = async (req: AuthRequest, res: Response) => {
     try {
-        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, include: { steps: true } });
+        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, include: { steps: { orderBy: { step: 'asc' } } } });
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
-        if (r.requestedById !== req.user!.userId && !isAdmin(req)) return res.status(403).json({ error: 'แก้ไขได้เฉพาะผู้ขอเอกสาร' });
-        if (!SIGNER_FLOW.has(typeId(r.requestType))) return res.status(400).json({ error: 'เอกสารประเภทนี้ไม่ใช้ขั้นตอนผู้ลงนาม' });
+        if (r.requestedById !== req.user!.userId && !isAdmin(req)) return res.status(403).json({ error: 'ส่งได้เฉพาะผู้ขอเอกสาร' });
         if (r.resultDocId) return res.status(400).json({ error: 'คำขอนี้ออกเอกสารไปแล้ว' });
-        const signerId = String(req.body.signerId ?? r.steps.find(s => s.role === 'signer')?.assigneeId ?? '');
-        const signer = signerId ? await prisma.user.findUnique({ where: { id: signerId } }) : null;
-        if (!signer || !(signer.role === 'SUPER_ADMIN' || hasPermission(signer.permissions, 'documents.sign'))) {
-            return res.status(400).json({ error: 'กรุณาเลือกผู้ลงนามที่มีสิทธิ์ลงนามเอกสาร' });
+        const type = typeId(r.requestType);
+
+        if (SIGNER_FLOW.has(type)) {
+            const signerId = String(req.body.signerId ?? r.steps.find(s => s.role === 'signer')?.assigneeId ?? '');
+            const signer = signerId ? await prisma.user.findUnique({ where: { id: signerId } }) : null;
+            if (!signer || !userCan(signer, 'documents.sign')) return res.status(400).json({ error: 'กรุณาเลือกผู้ลงนามที่มีสิทธิ์ลงนามเอกสาร' });
+            await prisma.$transaction([
+                prisma.approvalStep.upsert({
+                    where: { requestId_step: { requestId: r.id, step: 1 } },
+                    create: { requestId: r.id, step: 1, role: 'signer', assigneeId: signer.id, status: 'pending' },
+                    update: { assigneeId: signer.id, status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null },
+                }),
+                prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รอลงนาม' } }),
+            ]);
+            return res.json({ ok: true, status: 'รอลงนาม', signer: { id: signer.id, name: signer.name } });
         }
-        await prisma.$transaction([
-            prisma.approvalStep.upsert({
-                where: { requestId_step: { requestId: r.id, step: 1 } },
-                create: { requestId: r.id, step: 1, role: 'signer', assigneeId: signer.id, status: 'pending' },
-                update: { assigneeId: signer.id, status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null },
-            }),
-            prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รอลงนาม' } }),
-        ]);
-        res.json({ ok: true, status: 'รอลงนาม', signer: { id: signer.id, name: signer.name } });
-    } catch (e) { fail(res, e, 'ส่งให้ผู้ลงนามไม่สำเร็จ'); }
+
+        const chain = chainOf(type);
+        if (!chain) return res.status(400).json({ error: 'เอกสารประเภทนี้ให้ฝ่ายเลขาออกเอกสารโดยตรง' });
+        if (!r.steps.length) {
+            // First submission: build the chain, first step waits for approval
+            await prisma.$transaction([
+                ...chain.map((role, i) => prisma.approvalStep.create({ data: { requestId: r.id, step: i + 1, role, status: i === 0 ? 'pending' : 'waiting' } })),
+                prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
+            ]);
+        } else {
+            // Resubmission: the step that sent it back gets it again; earlier approvals stay
+            const returned = r.steps.find(s => s.status === 'returned');
+            if (!returned) return res.status(400).json({ error: 'คำขอนี้อยู่ระหว่างการพิจารณา' });
+            await prisma.$transaction([
+                prisma.approvalStep.update({ where: { id: returned.id }, data: { status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null } }),
+                prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
+            ]);
+        }
+        res.json({ ok: true, status: 'รออนุมัติ' });
+    } catch (e) { fail(res, e, 'ส่งคำขอไม่สำเร็จ'); }
 };
 
 // ─── Inbox: steps waiting for me ─────────────────────────────
 export const approvalInbox = async (req: AuthRequest, res: Response) => {
     try {
+        const perms = req.user?.permissions ?? [];
+        const roles = Object.entries(ROLE_PERMISSION).filter(([role, p]) => role !== 'signer' && hasPermission(perms, p)).map(([role]) => role);
+        const myDept = roles.includes('unit_head') ? await myDepartment(req) : null;
         const steps = await prisma.approvalStep.findMany({
-            where: { status: 'pending', assigneeId: req.user!.userId },
+            where: { status: 'pending', OR: [{ assigneeId: req.user!.userId }, { assigneeId: null, role: { in: roles } }] },
             orderBy: { createdAt: 'asc' },
-            include: { request: { select: { id: true, requestType: true, department: true, requestedBy: true, fields: true, createdAt: true, status: true } } },
+            include: { request: { select: { id: true, requestType: true, department: true, requestedBy: true, fields: true, createdAt: true, status: true, _count: { select: { steps: true } } } } },
         });
-        res.json(steps.map(s => ({
-            id: s.id, step: s.step, role: s.role, createdAt: s.createdAt,
-            request: { ...s.request, title: String((s.request.fields as any)?.subject || (s.request.fields as any)?.projectName || s.request.requestType), fields: undefined },
+        const mine = steps.filter(s => s.role !== 'unit_head' || s.assigneeId || deptName(s.request.department) === myDept);
+        res.json(mine.map(s => ({
+            id: s.id, step: s.step, totalSteps: s.request._count.steps, role: s.role, createdAt: s.createdAt,
+            request: { id: s.request.id, requestType: s.request.requestType, department: s.request.department, requestedBy: s.request.requestedBy, createdAt: s.request.createdAt, status: s.request.status, title: String((s.request.fields as any)?.subject || (s.request.fields as any)?.projectName || s.request.requestType) },
         })));
     } catch (e) { fail(res, e, 'โหลดรายการรอพิจารณาไม่สำเร็จ'); }
 };
 
-async function loadMyStep(req: AuthRequest, res: Response) {
-    const step = await prisma.approvalStep.findUnique({ where: { id: String(req.params.id) } });
+export const inboxCount = async (req: AuthRequest, res: Response) => {
+    // Reuse the inbox logic and only return the number (for the sidebar badge)
+    const json = res.json.bind(res);
+    (res as any).json = (body: unknown) => json({ count: Array.isArray(body) ? body.length : 0 });
+    return approvalInbox(req, res);
+};
+
+async function loadActionableStep(req: AuthRequest, res: Response) {
+    const step = await prisma.approvalStep.findUnique({ where: { id: String(req.params.id) }, include: { request: { select: { department: true } } } });
     if (!step || step.status !== 'pending') { res.status(404).json({ error: 'ไม่พบรายการ หรือดำเนินการไปแล้ว' }); return null; }
-    if (step.assigneeId !== req.user!.userId) { res.status(403).json({ error: 'รายการนี้ไม่ได้มอบหมายให้คุณ' }); return null; }
+    if (!(await mayAct(req, step, step.request.department))) { res.status(403).json({ error: 'คุณไม่มีสิทธิ์พิจารณาขั้นตอนนี้' }); return null; }
     return step;
 }
 
-/** Signer approves: stamp their signature, number the document and file it in the registry. */
+/** Only accept files from our own storage as evidence. */
+const ownFile = (u: unknown): u is string => typeof u === 'string' && !!storagePathFromUrl(u);
+
+/**
+ * Approve / sign a step. Signer & approver steps stamp the profile signature;
+ * the transfer step needs at least one slip. The last step issues the document.
+ */
 export const approveStep = async (req: AuthRequest, res: Response) => {
     try {
-        const step = await loadMyStep(req, res);
+        const step = await loadActionableStep(req, res);
         if (!step) return;
         const me = await prisma.user.findUnique({ where: { id: req.user!.userId } });
-        if (!me?.signatureUrl) return res.status(400).json({ error: 'กรุณาอัปโหลดลายเซ็นในหน้าโปรไฟล์ก่อนลงนาม', code: 'no-signature' });
-        // Claim the step first so a double click cannot issue twice
+        if (!me) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบใหม่' });
+        const slips: string[] = Array.isArray(req.body.attachmentUrls) ? req.body.attachmentUrls.filter(ownFile).slice(0, 10) : [];
+        if (step.role === 'transfer') {
+            if (!slips.length) return res.status(400).json({ error: 'กรุณาแนบสลิปการโอนเงินอย่างน้อย 1 รูป' });
+        } else if (!me.signatureUrl) {
+            return res.status(400).json({ error: 'กรุณาอัปโหลดลายเซ็นในหน้าโปรไฟล์ก่อนลงนาม', code: 'no-signature' });
+        }
+        const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) || null : null;
+
+        // Claim the step first so a double click cannot act twice
         const claimed = await prisma.approvalStep.updateMany({
             where: { id: step.id, status: 'pending' },
-            data: { status: 'approved', actorId: me.id, actorName: me.name, actorPosition: me.position, signatureUrl: me.signatureUrl, note: typeof req.body.note === 'string' ? req.body.note.slice(0, 1000) : null, actedAt: new Date() },
+            data: { status: 'approved', actorId: me.id, actorName: me.name, actorPosition: me.position, signatureUrl: step.role === 'transfer' ? null : me.signatureUrl, note, attachmentUrls: slips, actedAt: new Date() },
         });
         if (!claimed.count) return res.status(409).json({ error: 'รายการนี้ถูกดำเนินการไปแล้ว' });
+
+        const next = await prisma.approvalStep.findFirst({ where: { requestId: step.requestId, step: { gt: step.step } }, orderBy: { step: 'asc' } });
+        if (next) {
+            await prisma.approvalStep.update({ where: { id: next.id }, data: { status: 'pending' } });
+            return res.json({ ok: true, next: next.role });
+        }
         try {
-            const doc = await issueRequest(step.requestId, { name: me.name, position: me.position, signatureUrl: me.signatureUrl });
+            const doc = await issueRequest(step.requestId, step.role === 'signer' ? { name: me.name, position: me.position, signatureUrl: me.signatureUrl } : null);
             res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
         } catch (e) {
-            await prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null } });
+            await prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, note: null, attachmentUrls: [], actedAt: null } });
             throw e;
         }
-    } catch (e) { fail(res, e, 'ลงนามเอกสารไม่สำเร็จ'); }
+    } catch (e) { fail(res, e, 'ดำเนินการไม่สำเร็จ'); }
 };
 
 export const returnStep = async (req: AuthRequest, res: Response) => {
     try {
-        const step = await loadMyStep(req, res);
+        const step = await loadActionableStep(req, res);
         if (!step) return;
         const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
         if (!note) return res.status(400).json({ error: 'กรุณาระบุสิ่งที่ต้องแก้ไข' });
@@ -145,23 +213,28 @@ export const returnStep = async (req: AuthRequest, res: Response) => {
     } catch (e) { fail(res, e, 'ส่งกลับแก้ไขไม่สำเร็จ'); }
 };
 
-/** Steps of one request (for the timeline in the request popup). */
+/** Steps of one request (timeline in the request popup). */
 export const requestSteps = async (req: AuthRequest, res: Response) => {
     try {
         const r = await loadVisible(req, String(req.params.id));
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
         const users = await prisma.user.findMany({ where: { id: { in: r.steps.map(s => s.assigneeId).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
-        res.json(r.steps.map(s => ({ id: s.id, step: s.step, role: s.role, status: s.status, assigneeId: s.assigneeId, assignee: users.find(u => u.id === s.assigneeId)?.name ?? null, actorName: s.actorName, actorPosition: s.actorPosition, note: s.note, actedAt: s.actedAt })));
+        res.json(r.steps.map(s => ({
+            id: s.id, step: s.step, role: s.role, status: s.status, assigneeId: s.assigneeId, assignee: users.find(u => u.id === s.assigneeId)?.name ?? null,
+            actorName: s.actorName, actorPosition: s.actorPosition, note: s.note, attachmentUrls: s.attachmentUrls, actedAt: s.actedAt,
+        })));
     } catch (e) { fail(res, e, 'โหลดขั้นตอนไม่สำเร็จ'); }
 };
 
-// ─── Issue directly (project/budget documents until the approval chain lands) ─
+// ─── Issue directly (project reports and older requests) ─────
 export const issueDirect = async (req: AuthRequest, res: Response) => {
     try {
         if (!can(req, 'documents.edit')) return res.status(403).json({ error: 'ไม่มีสิทธิ์ออกเอกสาร' });
-        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) } });
+        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, include: { steps: true } });
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
-        if (SIGNER_FLOW.has(typeId(r.requestType))) return res.status(400).json({ error: 'เอกสารประเภทนี้ต้องให้ผู้ลงนามอนุมัติ' });
+        const type = typeId(r.requestType);
+        if (SIGNER_FLOW.has(type)) return res.status(400).json({ error: 'เอกสารประเภทนี้ต้องให้ผู้ลงนามอนุมัติ' });
+        if (chainOf(type) && r.steps.length) return res.status(400).json({ error: 'เอกสารนี้อยู่ในขั้นตอนอนุมัติ' });
         const doc = await issueRequest(r.id, null);
         res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
     } catch (e) { fail(res, e, 'ออกเอกสารไม่สำเร็จ'); }

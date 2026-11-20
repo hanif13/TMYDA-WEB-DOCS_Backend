@@ -29,6 +29,7 @@ async function countReferences(path: string): Promise<number> {
           + (SELECT count(*) FROM "SiteContent" WHERE coalesce("coverUrl", '') || ' ' || coalesce("fileUrl", '') || ' ' || "data"::text LIKE ${pattern})
           + (SELECT count(*) FROM "SiteSetting" WHERE "value"::text LIKE ${pattern})
           + (SELECT count(*) FROM "User" WHERE coalesce("signatureUrl", '') LIKE ${pattern})
+          + (SELECT count(*) FROM "MediaPost" WHERE array_to_string("attachmentUrls", ' ') LIKE ${pattern})
           + (SELECT count(*) FROM "ApprovalStep" WHERE coalesce("signatureUrl", '') || ' ' || array_to_string("attachmentUrls", ' ') LIKE ${pattern})
           AS n
     `);
