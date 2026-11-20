@@ -1,0 +1,48 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
+import { memberAuth, requireApproved } from '../lib/member-auth';
+import * as m from '../controllers/site-member.controller';
+import * as admin from '../controllers/site-member-admin.controller';
+
+// Requests come from the public website server; the key includes the email so one
+// busy network does not block everyone, while repeated attempts on one account are slowed.
+const keyBy = (req: any) => `${req.ip}|${String(req.body?.email || '').toLowerCase()}`;
+const limiter = (max: number) => rateLimit({
+    windowMs: 15 * 60 * 1000, max, keyGenerator: keyBy, standardHeaders: true, legacyHeaders: false,
+    validate: { keyGeneratorIpFallback: false },
+    message: { error: 'ทำรายการบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' },
+});
+
+// ─── /api/member/* (สมาชิกเว็บไซต์) ─────────────────────────
+export const memberRoutes = Router();
+memberRoutes.post('/register', limiter(10), m.register);
+memberRoutes.post('/verify', limiter(30), m.verifyEmail);
+memberRoutes.post('/resend-verification', limiter(5), m.resendVerification);
+memberRoutes.post('/login', limiter(20), m.login);
+memberRoutes.post('/forgot-password', limiter(5), m.forgotPassword);
+memberRoutes.post('/reset-password', limiter(10), m.resetPassword);
+
+memberRoutes.get('/me', memberAuth as any, m.me);
+memberRoutes.put('/me', memberAuth as any, m.updateMe);
+memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
+memberRoutes.post('/me/resubmit', memberAuth as any, m.resubmit);
+memberRoutes.get('/me/activity', memberAuth as any, m.myActivity);
+memberRoutes.post('/threads', memberAuth as any, requireApproved as any, m.createThread);
+memberRoutes.post('/threads/:id/comments', memberAuth as any, requireApproved as any, m.createComment);
+
+// ─── /api/site/members/* (เว็บ 2) ───────────────────────────
+export const memberAdminRoutes = Router();
+const view = [authenticateToken as any, authorizePermission('site_members.view') as any];
+const edit = [authenticateToken as any, authorizePermission('site_members.edit') as any];
+memberAdminRoutes.get('/members', ...view, admin.listMembers);
+memberAdminRoutes.get('/members/:id', ...view, admin.getMember);
+memberAdminRoutes.post('/members/:id/approve', ...edit, admin.approveMember);
+memberAdminRoutes.post('/members/:id/reject', ...edit, admin.rejectMember);
+memberAdminRoutes.post('/members/:id/suspend', ...edit, admin.suspendMember);
+memberAdminRoutes.post('/members/:id/reactivate', ...edit, admin.reactivateMember);
+memberAdminRoutes.post('/members/:id/resend-verification', ...edit, admin.resendVerificationAdmin);
+memberAdminRoutes.put('/members/:id/note', ...edit, admin.updateAdminNote);
+memberAdminRoutes.delete('/members/:id', ...edit, admin.deleteMember);
+memberAdminRoutes.get('/emails', ...view, admin.listEmails);
+memberAdminRoutes.get('/emails/:id', ...view, admin.getEmail);

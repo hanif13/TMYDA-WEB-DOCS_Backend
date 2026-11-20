@@ -58,6 +58,18 @@ export const SETTING_SHAPES: Record<string, Shape> = {
     webboard: { rules: 'S', youthCare: boardShape, general: boardShape },
     privacy: docShape,
     terms: docShape,
+    // เงื่อนไขการสมัครสมาชิกเว็บไซต์
+    membership: {
+        intro: 's',
+        autoApprove: 'b',          // true = อนุมัติทันทีเมื่อยืนยันอีเมล
+        minAge: 'n',               // อายุขั้นต่ำ (ปี) · ว่าง = ไม่จำกัด
+        guardianUnderAge: 'n',     // อายุต่ำกว่านี้ต้องกรอกข้อมูลผู้ปกครอง
+        requirePhone: 'b',
+        requireProvince: 'b',
+        conditions: 'S',           // ข้อตกลงที่ต้องติ๊กยอมรับทุกข้อ
+        questions: [{ label: 's', help: 's', required: 'b' }],
+        approvedMessage: 's',      // ข้อความเพิ่มเติมในอีเมลแจ้งอนุมัติ
+    },
 };
 
 export const SETTING_DEFAULTS: Record<string, any> = Object.fromEntries(
@@ -65,6 +77,24 @@ export const SETTING_DEFAULTS: Record<string, any> = Object.fromEntries(
 );
 SETTING_DEFAULTS.home.heroBadge = 'ศูนย์กลางสื่อสาร • แหล่งรวมข้อมูล • ชุมชนออนไลน์';
 SETTING_DEFAULTS.home.heroTitle = 'กลุ่มฟิตยะตุลฮัก\nสมาคมพัฒนาเยาวชนมุสลิมไทย';
+SETTING_DEFAULTS.membership = {
+    intro: 'สมัครได้ทุกคน ทีมงานจะพิจารณาใบสมัครและแจ้งผลทางอีเมลภายใน 3 วันทำการ',
+    autoApprove: false,
+    minAge: 13,
+    guardianUnderAge: 18,
+    requirePhone: false,
+    requireProvince: true,
+    conditions: [
+        'ข้อมูลที่ใช้สมัครเป็นความจริง และเป็นบัญชีของข้าพเจ้าเพียงผู้เดียว',
+        'ยอมรับข้อกำหนดการใช้งานและนโยบายความเป็นส่วนตัวของเว็บไซต์',
+        'จะใช้ถ้อยคำสุภาพและปฏิบัติตามกติกาของเว็บบอร์ด',
+    ],
+    questions: [
+        { label: 'รู้จักกลุ่มฟิตยะตุลฮักจากช่องทางใด', help: 'เช่น เพื่อน ค่าย เพจ Facebook', required: true },
+        { label: 'เหตุผลที่อยากเป็นสมาชิก', help: '', required: false },
+    ],
+    approvedMessage: 'ตอนนี้คุณดาวน์โหลดหนังสือ ดูวิดีโอพิเศษ ตั้งกระทู้ และปรึกษาทีม Youth Care ได้แล้ว',
+};
 
 // ─── List content (SiteContent.type) ──────────────────────────
 // categories: allowed values for SiteContent.category (undefined = free text)

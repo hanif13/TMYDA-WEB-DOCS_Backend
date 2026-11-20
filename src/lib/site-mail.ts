@@ -1,0 +1,123 @@
+// ============================================================
+// Emails to website members (สมาชิกเว็บไซต์หลัก).
+// MEMBER_EMAIL_MODE=smtp sends through SMTP_*; anything else only records the email
+// in SiteEmailLog (status "logged") so it can be read in เว็บ 2 without mailing anyone.
+// Every email is logged either way.
+// ============================================================
+import nodemailer from 'nodemailer';
+import { prisma } from './prisma';
+
+export const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL || 'http://localhost:3100').replace(/\/$/, '');
+const ORG = 'กลุ่มฟิตยะตุลฮัก';
+
+let transport: nodemailer.Transporter | null = null;
+function smtp() {
+    if (!transport) {
+        transport = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT) || 587,
+            secure: process.env.SMTP_SECURE === 'true',
+            auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
+        });
+    }
+    return transport;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/** Simple branded layout. `paragraphs` are plain text (escaped); `button` is an optional call to action. */
+function layout(title: string, paragraphs: string[], button?: { label: string; url: string }, footnote?: string) {
+    const body = paragraphs.map(p => `<p style="margin:0 0 14px;line-height:1.7">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+    const btn = button
+        ? `<p style="margin:22px 0"><a href="${esc(button.url)}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:10px">${esc(button.label)}</a></p>
+           <p style="margin:0 0 14px;font-size:13px;color:#64748b">หากกดปุ่มไม่ได้ ให้คัดลอกลิงก์นี้ไปเปิดในเบราว์เซอร์:<br><span style="word-break:break-all">${esc(button.url)}</span></p>`
+        : '';
+    const note = footnote ? `<p style="margin:18px 0 0;font-size:13px;color:#64748b">${esc(footnote)}</p>` : '';
+    return `<!doctype html><html lang="th"><body style="margin:0;background:#f1f5f9;font-family:Tahoma,Arial,sans-serif;color:#0f172a">
+<div style="max-width:560px;margin:0 auto;padding:24px">
+<div style="background:#0f2a4a;color:#fff;border-radius:14px 14px 0 0;padding:18px 24px;font-weight:bold">${ORG}</div>
+<div style="background:#fff;border-radius:0 0 14px 14px;padding:24px">
+<h1 style="font-size:20px;margin:0 0 16px">${esc(title)}</h1>${body}${btn}${note}
+</div>
+<p style="font-size:12px;color:#94a3b8;text-align:center;margin:16px 0 0">อีเมลนี้ส่งจากระบบอัตโนมัติ กรุณาอย่าตอบกลับ · ${esc(PUBLIC_SITE_URL)}</p>
+</div></body></html>`;
+}
+
+export async function sendMemberEmail(opts: {
+    to: string; kind: string; memberId?: string; subject: string;
+    title: string; paragraphs: string[]; button?: { label: string; url: string }; footnote?: string;
+}) {
+    const html = layout(opts.title, opts.paragraphs, opts.button, opts.footnote);
+    const subject = `${opts.subject} | ${ORG}`;
+    let status = 'logged';
+    let error: string | null = null;
+    if (process.env.MEMBER_EMAIL_MODE === 'smtp') {
+        try {
+            await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html });
+            status = 'sent';
+        } catch (e: any) {
+            status = 'failed';
+            error = String(e?.message || e).slice(0, 500);
+            console.error('[site-mail] send failed:', error);
+        }
+    }
+    await prisma.siteEmailLog.create({ data: { to: opts.to, subject, kind: opts.kind, html, status, error, memberId: opts.memberId ?? null } });
+    return status;
+}
+
+// ─── Messages used by the member flow ─────────────────────────
+type M = { id: string; email: string; name: string };
+
+export const mail = {
+    verify: (m: M, token: string) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'verify', subject: 'ยืนยันอีเมลเพื่อสมัครสมาชิก',
+        title: `สวัสดีคุณ${m.name}`,
+        paragraphs: ['ขอบคุณที่สมัครสมาชิกเว็บไซต์ กรุณากดปุ่มด้านล่างเพื่อยืนยันว่าอีเมลนี้เป็นของคุณ ใบสมัครจะถูกส่งให้ทีมงานพิจารณาหลังยืนยันอีเมลแล้ว'],
+        button: { label: 'ยืนยันอีเมล', url: `${PUBLIC_SITE_URL}/verify-email?token=${token}` },
+        footnote: 'ลิงก์มีอายุ 48 ชั่วโมง หากคุณไม่ได้สมัครสมาชิก ไม่ต้องทำอะไร บัญชีจะไม่ถูกเปิดใช้งาน',
+    }),
+    received: (m: M) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'received', subject: 'ได้รับใบสมัครสมาชิกแล้ว',
+        title: 'ยืนยันอีเมลเรียบร้อย ใบสมัครอยู่ระหว่างพิจารณา',
+        paragraphs: [`คุณ${m.name} ทีมงานได้รับใบสมัครของคุณแล้ว และจะแจ้งผลการพิจารณาทางอีเมลนี้`, 'ระหว่างนี้คุณเข้าสู่ระบบเพื่อดูสถานะใบสมัครได้ตลอดเวลา'],
+        button: { label: 'ดูสถานะใบสมัคร', url: `${PUBLIC_SITE_URL}/profile` },
+    }),
+    approved: (m: M, extra: string) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'approved', subject: 'ผลการสมัครสมาชิก: อนุมัติแล้ว',
+        title: 'ยินดีต้อนรับสู่สมาชิกเว็บไซต์ 🎉',
+        paragraphs: [`คุณ${m.name} ใบสมัครของคุณได้รับการอนุมัติแล้ว`, ...(extra ? [extra] : [])],
+        button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
+    }),
+    rejected: (m: M, reason: string) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'rejected', subject: 'ผลการสมัครสมาชิก',
+        title: 'ใบสมัครยังไม่ผ่านการพิจารณา',
+        paragraphs: [`คุณ${m.name} ขออภัย ใบสมัครของคุณยังไม่ผ่านการพิจารณาในครั้งนี้`, `เหตุผล: ${reason}`, 'คุณสามารถเข้าสู่ระบบ แก้ไขข้อมูล แล้วยื่นใบสมัครใหม่ได้'],
+        button: { label: 'แก้ไขและยื่นใหม่', url: `${PUBLIC_SITE_URL}/profile` },
+    }),
+    suspended: (m: M, reason: string) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'suspended', subject: 'บัญชีสมาชิกถูกระงับ',
+        title: 'บัญชีของคุณถูกระงับการใช้งาน',
+        paragraphs: [`คุณ${m.name} บัญชีสมาชิกของคุณถูกระงับชั่วคราว`, `เหตุผล: ${reason}`, 'หากมีข้อสงสัย กรุณาติดต่อทีมงานผ่านหน้าติดต่อประสานงาน'],
+        button: { label: 'ติดต่อทีมงาน', url: `${PUBLIC_SITE_URL}/contact` },
+    }),
+    reactivated: (m: M) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'reactivated', subject: 'บัญชีสมาชิกกลับมาใช้งานได้แล้ว',
+        title: 'บัญชีของคุณกลับมาใช้งานได้แล้ว',
+        paragraphs: [`คุณ${m.name} ทีมงานได้ยกเลิกการระงับบัญชีของคุณแล้ว`],
+        button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
+    }),
+    reset: (m: M, token: string) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'reset', subject: 'ตั้งรหัสผ่านใหม่',
+        title: 'คำขอตั้งรหัสผ่านใหม่',
+        paragraphs: [`คุณ${m.name} เราได้รับคำขอตั้งรหัสผ่านใหม่สำหรับบัญชีของคุณ`],
+        button: { label: 'ตั้งรหัสผ่านใหม่', url: `${PUBLIC_SITE_URL}/reset-password?token=${token}` },
+        footnote: 'ลิงก์มีอายุ 30 นาทีและใช้ได้ครั้งเดียว หากคุณไม่ได้ขอ ไม่ต้องทำอะไร รหัสผ่านเดิมยังใช้ได้',
+    }),
+    alreadyRegistered: (m: M) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'already-registered', subject: 'มีการสมัครสมาชิกด้วยอีเมลของคุณ',
+        title: 'อีเมลนี้มีบัญชีอยู่แล้ว',
+        paragraphs: ['มีผู้พยายามสมัครสมาชิกด้วยอีเมลนี้ ซึ่งมีบัญชีอยู่แล้ว หากเป็นคุณ ให้เข้าสู่ระบบ หรือตั้งรหัสผ่านใหม่หากจำไม่ได้'],
+        button: { label: 'ตั้งรหัสผ่านใหม่', url: `${PUBLIC_SITE_URL}/forgot-password` },
+        footnote: 'หากไม่ใช่คุณ ไม่ต้องทำอะไร บัญชีของคุณยังปลอดภัย',
+    }),
+};

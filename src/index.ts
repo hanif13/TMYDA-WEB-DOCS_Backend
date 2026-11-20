@@ -25,6 +25,7 @@ import activityLogRoutes from './routes/activityLog.routes';
 import eventRoutes from './routes/event.routes';
 import memberRoutes from './routes/member.routes';
 import filesRoutes from './routes/files.routes';
+import { memberAdminRoutes, memberRoutes as siteMemberRoutes } from './routes/site-member.routes';
 import { siteAdminRoutes, sitePublicRoutes } from './routes/site.routes';
 
 const app = express();
@@ -68,6 +69,8 @@ app.use('/api/logs', activityLogRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/members', memberRoutes);
 app.use('/api/site', siteAdminRoutes);      // จัดการเว็บไซต์หลัก (admin)
+app.use('/api/site', memberAdminRoutes);    // สมาชิกเว็บไซต์ (admin)
+app.use('/api/member', siteMemberRoutes);   // สมาชิกเว็บไซต์ (สมัคร/เข้าสู่ระบบ)
 app.use('/api/public', sitePublicRoutes);   // เว็บไซต์หลัก (public, read-only)
 
 // Stored files (Railway bucket) — public read via signed redirect

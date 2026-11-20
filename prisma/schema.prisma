@@ -382,6 +382,7 @@ model SiteThread {
   status     String        @default("published") // pending | published | hidden
   isPinned   Boolean       @default(false)
   answered   Boolean       @default(false)
+  memberId   String? // ผู้ตั้งกระทู้ (สมาชิกเว็บไซต์) — ไม่แสดงต่อสาธารณะ
   views      Int           @default(0)
   likes      Int           @default(0)
   createdAt  DateTime      @default(now())
@@ -397,10 +398,73 @@ model SiteComment {
   thread     SiteThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
   authorName String
   isStaff    Boolean    @default(false)
+  memberId   String?
   body       String
   likes      Int        @default(0)
   isHidden   Boolean    @default(false)
   createdAt  DateTime   @default(now())
 
   @@index([threadId, createdAt])
+}
+
+// ─── สมาชิกเว็บไซต์หลัก (แยกจากผู้ใช้ระบบบริหาร User และทะเบียนสมาชิกองค์กร Member) ───
+// status: unverified (ยังไม่ยืนยันอีเมล) → pending (รอพิจารณา) → approved | rejected; suspended = ระงับ
+model SiteMember {
+  id              String            @id @default(uuid())
+  email           String            @unique
+  passwordHash    String
+  name            String
+  phone           String?
+  birthdate       DateTime?
+  province        String?
+  guardianName    String?
+  guardianPhone   String?
+  answers         Json              @default("[]") // [{question, answer}] ตามเงื่อนไขขณะสมัคร
+  accepted        Json              @default("[]") // ข้อตกลงที่ยอมรับขณะสมัคร
+  status          String            @default("unverified")
+  emailVerifiedAt DateTime?
+  submittedAt     DateTime?
+  reviewedAt      DateTime?
+  reviewedBy      String?
+  reviewNote      String? // เหตุผลที่แจ้งผู้สมัคร (กรณีไม่อนุมัติ/ระงับ)
+  adminNote       String? // บันทึกภายใน ไม่แสดงต่อผู้สมัคร
+  tokenVersion    Int               @default(0) // เพิ่มเมื่อเปลี่ยนรหัสผ่าน/ระงับ เพื่อให้ session เดิมหมดอายุ
+  failedLogins    Int               @default(0)
+  lockedUntil     DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  tokens          SiteMemberToken[]
+
+  @@index([status, createdAt])
+}
+
+// ลิงก์ยืนยันอีเมล / ตั้งรหัสผ่านใหม่ (เก็บเฉพาะค่า hash)
+model SiteMemberToken {
+  id        String     @id @default(uuid())
+  memberId  String
+  member    SiteMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  type      String // verify | reset
+  tokenHash String     @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime   @default(now())
+
+  @@index([memberId, type])
+}
+
+// ประวัติอีเมลที่ระบบส่ง (status: sent | logged = โหมดทดสอบ ไม่ได้ส่งจริง | failed)
+model SiteEmailLog {
+  id        String   @id @default(uuid())
+  to        String
+  subject   String
+  kind      String
+  html      String
+  status    String
+  error     String?
+  memberId  String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([memberId])
 }
