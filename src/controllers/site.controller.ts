@@ -81,6 +81,7 @@ function newsData(body: any) {
         content: optStr(body.content),
         coverUrl: optStr(body.coverUrl),
         images: strArray(body.images),
+        videoUrl: /^https:\/\/(www\.|m\.)?(facebook\.com|fb\.watch|youtube\.com|youtu\.be)\//.test(str(body.videoUrl)) ? str(body.videoUrl) : null,
         isPinned: bool(body.isPinned),
     };
 }
@@ -248,7 +249,7 @@ export const uploadPdf = async (req: AuthRequest, res: Response) => {
 };
 
 // ═══ PUBLIC (no login) — used by the public website ═══════════
-const publicNewsSelect = { slug: true, title: true, department: true, excerpt: true, coverUrl: true, publishedAt: true, isPinned: true } as const;
+const publicNewsSelect = { slug: true, title: true, department: true, excerpt: true, coverUrl: true, videoUrl: true, publishedAt: true, isPinned: true } as const;
 const newsOrder = [{ isPinned: 'desc' as const }, { publishedAt: 'desc' as const }];
 
 export const publicHome = async (_req: Request, res: Response) => {
@@ -289,7 +290,7 @@ export const publicNewsDetail = async (req: Request, res: Response) => {
     try {
         const item = await prisma.siteNews.findFirst({
             where: { slug: String(req.params.slug), isPublished: true, publishedAt: { lte: new Date() } },
-            select: { ...publicNewsSelect, content: true, images: true, updatedAt: true },
+            select: { ...publicNewsSelect, content: true, images: true, videoUrl: true, sourceUrl: true, updatedAt: true },
         });
         if (!item) return res.status(404).json({ error: 'ไม่พบข่าวนี้' });
         const related = await prisma.siteNews.findMany({

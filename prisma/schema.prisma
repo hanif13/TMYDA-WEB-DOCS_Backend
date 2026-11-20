@@ -304,6 +304,8 @@ model SiteNews {
   content     String? // เนื้อหา (ข้อความหลายย่อหน้า)
   coverUrl    String?
   images      String[]  @default([]) // อัลบั้มภาพ
+  videoUrl    String? // ลิงก์วิดีโอ Facebook/YouTube — แสดงเป็นตัวเล่นบนหน้าข่าว (ไม่เก็บไฟล์)
+  sourceUrl   String?   @unique // ลิงก์โพสต์ต้นทาง (เช่น Facebook) กันนำเข้าซ้ำ
   isPublished Boolean   @default(false)
   isPinned    Boolean   @default(false) // ปักหมุดไว้บนสุด
   publishedAt DateTime?
