@@ -85,6 +85,20 @@ async function targetInMyYear(req: AuthRequest, id: string) {
     return { user: u, ok: u.role !== 'SUPER_ADMIN' && u.years.some(y => y.thaiYear === req.user!.year) };
 }
 
+/**
+ * Take a person out of a year. Someone who requested documents in that year keeps read-only access,
+ * so their own request history (ประวัติคำขอเอกสาร) of that year stays visible to them.
+ */
+async function leaveYear(userId: string, year: number) {
+    const history = await prisma.documentRequest.count({ where: { requestedById: userId, thaiYear: year } });
+    if (history > 0) {
+        await prisma.userYear.updateMany({ where: { userId, thaiYear: year }, data: { access: 'view' } });
+        return { keptViewOnly: true, history };
+    }
+    await prisma.userYear.deleteMany({ where: { userId, thaiYear: year } });
+    return { keptViewOnly: false, history: 0 };
+}
+
 // GET /api/users            → people of the working year (+ SUPER_ADMINs)
 // GET /api/users?scope=all  → every account, short form (to add someone back into this year)
 export const getUsers = async (req: AuthRequest, res: Response) => {
@@ -310,8 +324,8 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             return res.status(204).send();
         }
         if (target.role === 'SUPER_ADMIN') return res.status(400).json({ error: 'ผู้ดูแลระบบเข้าได้ทุกปี — ใช้ "ลบบัญชีถาวร" แทน' });
-        await prisma.userYear.deleteMany({ where: { userId: id, thaiYear: req.user!.year } });
-        return res.status(204).send();
+        const r = await leaveYear(id, req.user!.year);
+        return res.json({ ok: true, ...r });
     } catch (error: any) {
         console.error("Error deleting user:", error);
         return res.status(500).json({ error: "Failed to delete user" });
@@ -383,9 +397,9 @@ export const removeUserYear = async (req: AuthRequest, res: Response) => {
         const id = String(req.params.id), year = Number(req.params.year);
         if (!(await canManageYear(req, year))) return res.status(403).json({ error: `คุณไม่มีสิทธิ์จัดการผู้ใช้ของปี ${year}` });
         if (id === req.user!.userId && year === req.user!.year && !isSuper(req)) return res.status(400).json({ error: 'นำตัวเองออกจากปีที่กำลังทำงานอยู่ไม่ได้' });
-        await prisma.userYear.deleteMany({ where: { userId: id, thaiYear: year } });
+        const r = await leaveYear(id, year);
         const [u] = await loadUsers({ id });
-        return u ? res.json(asOfYear(u, req.user!.year, true)) : res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+        return u ? res.json({ ...asOfYear(u, req.user!.year, true), ...r }) : res.status(404).json({ error: 'ไม่พบผู้ใช้' });
     } catch (error) {
         console.error('Error removing user year:', error);
         return res.status(500).json({ error: 'นำผู้ใช้ออกจากปีไม่สำเร็จ' });
