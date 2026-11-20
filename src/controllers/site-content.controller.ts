@@ -12,6 +12,8 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const optStr = (v: unknown) => str(v) || null;
 const bool = (v: unknown) => v === true || v === 'true';
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Types whose `data.views` counts real reads on the website. */
+const COUNTED_TYPES = ['article'];
 
 function parseDate(v: unknown): Date | null {
     if (!v) return null;
@@ -99,6 +101,8 @@ export const updateContent = async (req: AuthRequest, res: Response) => {
         if (!old) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
         const r = contentFields(old.type, req.body);
         if ('error' in r) return res.status(400).json({ error: r.error });
+        // the read count is kept by the website, not by the edit form
+        if (COUNTED_TYPES.includes(old.type)) r.fields.data.views = (old.data as any)?.views ?? 0;
         let slug = old.slug;
         const given = str(req.body.slug);
         if (given && given !== old.slug) {
@@ -388,4 +392,18 @@ export const deleteCategory = async (req: AuthRequest, res: Response) => {
         await saveCategoryList(type, (await categoryLists())[type].filter(c => c !== name));
         res.json((await categoryLists())[type]);
     } catch (e) { fail(res, e, 'ลบหมวดหมู่ไม่สำเร็จ'); }
+};
+
+// ─── Read counter (เนื้อหายอดนิยม on the website) ─────────────
+// POST /api/public/content/:type/:slug/view — web 1 calls it once per visitor session per item.
+export const countView = async (req: Request, res: Response) => {
+    try {
+        const type = String(req.params.type), slug = String(req.params.slug);
+        if (!COUNTED_TYPES.includes(type)) return res.status(404).json({ error: 'ไม่พบ' });
+        const n = await prisma.$executeRaw`
+            UPDATE "SiteContent"
+               SET data = jsonb_set(data, '{views}', to_jsonb(COALESCE((data->>'views')::numeric, 0) + 1), true)
+             WHERE type = ${type} AND slug = ${slug} AND "isPublished" = true`;
+        res.json({ ok: n > 0 });
+    } catch (e) { fail(res, e, 'นับการเข้าชมไม่สำเร็จ'); }
 };
