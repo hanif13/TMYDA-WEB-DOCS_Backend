@@ -42,6 +42,8 @@ export const SETTING_SHAPES: Record<string, Shape> = {
     contact: {
         address: 's', phone: 's', email: 's', hours: 's', mapUrl: 's',
         facebook: 's', youtube: 's', tiktok: 's', instagram: 's', line: 's',
+        // ช่องทางออนไลน์ของแต่ละหน่วยงาน (หน้าติดต่อประสานงาน)
+        orgs: [{ name: 's', subtitle: 's', logoUrl: 's', links: [{ kind: 's', handle: 's', url: 's' }] }],
     },
     about: {
         intro: 's', vision: 's', missions: 'S',
@@ -77,6 +79,51 @@ export const SETTING_DEFAULTS: Record<string, any> = Object.fromEntries(
 );
 SETTING_DEFAULTS.home.heroBadge = 'ศูนย์กลางสื่อสาร • แหล่งรวมข้อมูล • ชุมชนออนไลน์';
 SETTING_DEFAULTS.home.heroTitle = 'กลุ่มฟิตยะตุลฮัก\nสมาคมพัฒนาเยาวชนมุสลิมไทย';
+// Contact and donation details from the earlier fityatulhaq.org /contact and /donate pages
+// (used until something is saved in web 2; the QR image is a file in web 1 /public/donate)
+Object.assign(SETTING_DEFAULTS.contact, {
+    email: 'contact@fityatulhaq.org',
+    facebook: 'https://www.facebook.com/FityatulhaqOfficial',
+    instagram: 'https://www.instagram.com/fityatulhaq.official/',
+    youtube: 'https://www.youtube.com/@officialD2i',
+    tiktok: 'https://www.tiktok.com/@fityatulhaq?lang=th-TH',
+});
+Object.assign(SETTING_DEFAULTS.donation, {
+    bankName: 'ธนาคารกรุงไทย',
+    accountName: 'สมาคมพัฒนาเยาวชนมุสลิมไทย',
+    accountNo: '905-3-29013-3',
+    qrUrl: '/donate/promptpay-qr.jpg',
+});
+// Official channels of each unit (from the earlier fityatulhaq.org/contact page); logos are in web 1 /public/orgs
+SETTING_DEFAULTS.contact.orgs = [
+    {
+        name: 'Fityatulhaq', subtitle: 'กลุ่มฟิตยะตุลฮัก · สร้างเยาวชนคุณภาพ ให้กับสังคม', logoUrl: '/orgs/fityatulhaq.png',
+        links: [
+            { kind: 'facebook', handle: 'fityatulhaq', url: 'https://www.facebook.com/FityatulhaqOfficial' },
+            { kind: 'instagram', handle: '@fityatulhaq', url: 'https://www.instagram.com/fityatulhaq.official/' },
+            { kind: 'youtube', handle: 'fityatulhaq', url: 'https://www.youtube.com/@officialD2i' },
+            { kind: 'tiktok', handle: '@fityatulhaq', url: 'https://www.tiktok.com/@fityatulhaq?lang=th-TH' },
+            { kind: 'email', handle: 'contact@fityatulhaq.org', url: 'mailto:contact@fityatulhaq.org' },
+        ],
+    },
+    {
+        name: 'TMYDA', subtitle: 'สมาคมพัฒนาเยาวชนมุสลิมไทย', logoUrl: '/orgs/tmyda.png',
+        links: [
+            { kind: 'facebook', handle: 'tmyda', url: 'https://www.facebook.com/TMYDA' },
+            { kind: 'instagram', handle: '@tmyda', url: 'https://www.instagram.com/tmyda.official/' },
+            { kind: 'youtube', handle: 'tmyda', url: 'https://www.youtube.com/@tmyda1906' },
+            { kind: 'tiktok', handle: '@tmyda', url: 'https://www.tiktok.com/@tmyda.official?lang=th-TH' },
+            { kind: 'email', handle: 'tmyda.info@gmail.com', url: 'mailto:tmyda.info@gmail.com' },
+        ],
+    },
+    {
+        name: 'Youthcare', subtitle: 'Youth Care · ดูแลและให้คำปรึกษาเยาวชน', logoUrl: '/orgs/youthcare.jpg',
+        links: [
+            { kind: 'facebook', handle: 'youthcare', url: 'https://www.facebook.com/IslamYouthCare' },
+            { kind: 'instagram', handle: '@youthcare', url: 'https://www.instagram.com/youth.care.official/' },
+        ],
+    },
+];
 SETTING_DEFAULTS.membership = {
     intro: 'สมัครได้ทุกคน ทีมงานจะพิจารณาใบสมัครและแจ้งผลทางอีเมลภายใน 3 วันทำการ',
     autoApprove: false,
