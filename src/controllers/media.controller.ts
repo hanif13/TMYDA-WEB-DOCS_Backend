@@ -8,6 +8,7 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { hasPermission } from '../config/permissions.config';
 import { collectStorageUrls, deleteUnreferencedFiles, storagePathFromUrl } from '../lib/storage-cleanup';
+import { readSettings } from './site.controller';
 
 /** Two posts on the same channel closer than this are flagged as a clash. */
 const CLASH_WINDOW_MIN = Number(process.env.MEDIA_CLASH_WINDOW_MIN || 120);
@@ -225,4 +226,31 @@ export const deletePost = async (req: AuthRequest, res: Response) => {
     await prisma.mediaPost.delete({ where: { id: post.id } });
     deleteUnreferencedFiles(collectStorageUrls(post.attachmentUrls).concat(post.attachmentUrls));
     return res.json({ ok: true });
+};
+
+// ─── Channels = the organisation's official pages ─────────────
+// One list for every system: the pages edited in web 2 (เว็บไซต์หลัก → ข้อมูลติดต่อ → ช่องทางของแต่ละหน่วยงาน).
+// Pages belong to the whole organisation — any unit may post on any of them.
+const PLATFORM: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', tiktok: 'TikTok', line: 'LINE', website: 'เว็บไซต์' };
+export const WEBSITE_CHANNEL = 'เว็บไซต์หลัก';
+
+export async function mediaChannelGroups() {
+    const orgs: any[] = (await readSettings()).contact?.orgs ?? [];
+    const groups = orgs
+        .map(o => ({
+            page: String(o.name ?? '').trim(),
+            logoUrl: String(o.logoUrl ?? ''),
+            channels: (Array.isArray(o.links) ? o.links : [])
+                .filter((l: any) => PLATFORM[l?.kind])
+                .map((l: any) => ({ id: `${String(o.name).trim()} · ${PLATFORM[l.kind]}`, platform: PLATFORM[l.kind], kind: l.kind, handle: String(l.handle ?? ''), url: String(l.url ?? '') })),
+        }))
+        .filter(g => g.page && g.channels.length);
+    groups.push({ page: 'เว็บไซต์', logoUrl: '', channels: [{ id: WEBSITE_CHANNEL, platform: 'เว็บไซต์', kind: 'website', handle: 'fityatulhaq.org', url: '' }] });
+    return groups;
+}
+
+// GET /api/media-posts/channels
+export const listChannels = async (_req: AuthRequest, res: Response) => {
+    try { res.json(await mediaChannelGroups()); }
+    catch (e) { console.error('listChannels', e); res.status(500).json({ error: 'โหลดช่องทางไม่สำเร็จ' }); }
 };
