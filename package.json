@@ -29,6 +29,7 @@
     "nodemailer": "^8.0.3",
     "pg": "^8.20.0",
     "prisma": "^5.22.0",
+    "puppeteer-core": "25.15.0",
     "thai-baht-text": "^2.0.5"
   },
   "prisma": {

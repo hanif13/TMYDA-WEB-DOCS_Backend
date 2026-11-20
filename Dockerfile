@@ -30,7 +30,10 @@ RUN npm run build
 FROM node:20-slim AS runner
 
 # Install necessary libraries for Debian (openssl is crucial for Prisma)
-RUN apt-get update && apt-get install -y openssl libc6 && rm -rf /var/lib/apt/lists/*
+# Chromium renders the generated PDF documents (lib/pdf/render.ts); fonts-thai-tlwg is a fallback Thai font
+RUN apt-get update && apt-get install -y --no-install-recommends openssl libc6 chromium fonts-thai-tlwg \
+    && rm -rf /var/lib/apt/lists/*
+ENV CHROME_PATH=/usr/bin/chromium
 
 WORKDIR /app
 
@@ -47,6 +50,9 @@ RUN npx prisma generate
 
 # Copy compiled code from builder
 COPY --from=builder /app/dist ./dist/
+
+# Letterheads and TH Sarabun New for generated documents
+COPY assets ./assets/
 
 # Create uploads directory
 RUN mkdir -p uploads/documents

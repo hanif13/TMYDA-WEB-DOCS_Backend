@@ -21,8 +21,12 @@ model User {
   facebook         String?
   phoneNumber      String?
   subDepartment    String?
+  signatureUrl     String? // ลายเซ็น (อัปโหลดครั้งเดียวในโปรไฟล์) ใช้ตอนอนุมัติ/ลงนามเอกสาร
+  position         String? // ตำแหน่งที่พิมพ์ใต้ลายเซ็น
   documents        Document[]        @relation("DocumentUploader")
   documentRequests DocumentRequest[] @relation("UserRequests")
+  approvalSteps    ApprovalStep[]    @relation("StepAssignee")
+  approvalActions  ApprovalStep[]    @relation("StepActor")
   department       Department?       @relation(fields: [departmentId], references: [id])
   activityLogs     ActivityLog[]
 }
@@ -94,8 +98,37 @@ model DocumentRequest {
   requestedById String?
   user          User?     @relation("UserRequests", fields: [requestedById], references: [id])
   resultDoc     Document? @relation(fields: [resultDocId], references: [id])
+  issuedAt      DateTime? // วันที่ออกเอกสาร (หลังลงนาม/อนุมัติครบ)
+  steps         ApprovalStep[]
 
   @@index([thaiYear])
+}
+
+// ขั้นตอนการลงนาม/อนุมัติของคำขอเอกสาร (ลำดับตาม step)
+// role: signer | unit_head | secretary | finance | office_director | director | transfer
+// status: waiting (ยังไม่ถึงคิว) | pending (รอพิจารณา) | approved | returned (ส่งกลับแก้ไข)
+model ApprovalStep {
+  id           String          @id @default(uuid())
+  requestId    String
+  request      DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  step         Int
+  role         String
+  assigneeId   String? // ผู้ลงนามที่ระบุตัว (เช่น ผู้ลงนามในหนังสือ) — ว่าง = ใครก็ได้ที่มีสิทธิ์ role นี้
+  assignee     User?           @relation("StepAssignee", fields: [assigneeId], references: [id])
+  status       String          @default("waiting")
+  actorId      String?
+  actor        User?           @relation("StepActor", fields: [actorId], references: [id])
+  actorName    String? // บันทึกชื่อ/ตำแหน่ง/ลายเซ็น ณ เวลาที่อนุมัติ
+  actorPosition String?
+  signatureUrl String?
+  note         String? // เหตุผลที่ส่งกลับ / หมายเหตุ
+  attachmentUrls String[]      @default([]) // เช่น สลิปโอนเงิน
+  actedAt      DateTime?
+  createdAt    DateTime        @default(now())
+
+  @@unique([requestId, step])
+  @@index([status, role])
+  @@index([assigneeId, status])
 }
 
 model AnnualPlan {

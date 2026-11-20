@@ -80,6 +80,8 @@ export const getProfile = async (req: AuthRequest, res: Response) => {
             email: user.email,
             phoneNumber: user.phoneNumber,
             subDepartment: user.subDepartment,
+            position: user.position,
+            signatureUrl: user.signatureUrl,
             facebook: user.facebook,
             createdAt: user.createdAt,
         });
@@ -218,7 +220,7 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
-        const { name, email, phoneNumber, facebook, departmentId, subDepartment } = req.body;
+        const { name, email, phoneNumber, facebook, departmentId, subDepartment, position } = req.body;
 
         const updateData: any = {};
         if (name) updateData.name = name;
@@ -227,6 +229,7 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
         if (facebook !== undefined) updateData.facebook = facebook;
         if (departmentId !== undefined) updateData.departmentId = departmentId;
         if (subDepartment !== undefined) updateData.subDepartment = subDepartment;
+        if (position !== undefined) updateData.position = typeof position === 'string' ? position.trim().slice(0, 200) || null : null;
 
         const updatedUser = await prisma.user.update({
             where: { id: userId },
@@ -244,6 +247,8 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
             email: updatedUser.email,
             phoneNumber: updatedUser.phoneNumber,
             subDepartment: updatedUser.subDepartment,
+            position: updatedUser.position,
+            signatureUrl: updatedUser.signatureUrl,
             facebook: updatedUser.facebook
         });
     } catch (error) {

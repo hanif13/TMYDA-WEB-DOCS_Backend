@@ -6,6 +6,7 @@ import {
 } from '../controllers/user.controller';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import multer from 'multer';
+import { listSigners, uploadMySignature } from '../controllers/docflow.controller';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -17,6 +18,8 @@ router.get('/permissions-catalog', authenticateToken as any, getPermissionsCatal
 router.get('/me', authenticateToken as any, getProfile);
 router.put('/me', authenticateToken as any, updateMe);
 router.put('/me/password', authenticateToken as any, changePassword);
+router.post('/me/signature', authenticateToken as any, multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } }).single('file'), uploadMySignature);
+router.get('/signers', authenticateToken as any, listSigners);
 
 // Admin routes (GET for users.view, others for users.edit)
 router.get('/', authenticateToken as any, authorizePermission('users.view') as any, getUsers);
