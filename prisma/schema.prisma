@@ -472,6 +472,7 @@ model SiteMember {
   failedLogins    Int               @default(0)
   lockedUntil     DateTime?
   lastLoginAt     DateTime?
+  emailOptOut     Boolean           @default(false) // ไม่รับอีเมลข่าวสาร (อีเมลระบบ เช่น รีเซ็ตรหัสผ่าน ยังส่งได้)
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   tokens          SiteMemberToken[]
@@ -503,10 +504,36 @@ model SiteEmailLog {
   status    String
   error     String?
   memberId  String?
+  mailingId String? // อีเมลข่าวสารที่ส่งถึงสมาชิก (SiteMailing)
   createdAt DateTime @default(now())
 
   @@index([createdAt])
   @@index([memberId])
+  @@index([mailingId])
+}
+
+// อีเมลข่าวสารถึงสมาชิกเว็บไซต์ (เขียนในเว็บ 2 → ส่งถึงสมาชิกตามกลุ่มที่เลือก)
+// status: draft | sending | sent
+model SiteMailing {
+  id          String    @id @default(uuid())
+  subject     String
+  title       String
+  body        String    @db.Text
+  buttonLabel String?
+  buttonUrl   String?
+  audience    String    @default("approved") // approved | verified (อนุมัติแล้ว + รอพิจารณา)
+  provinces   String[]  @default([])
+  status      String    @default("draft")
+  total       Int       @default(0)
+  sent        Int       @default(0)
+  failed      Int       @default(0)
+  createdBy   String?
+  sentBy      String?
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([createdAt])
 }
 
 // งานสื่อประชาสัมพันธ์: ส่งตรวจเนื้อหา รูปแบบ และวันเวลาลงก่อนเผยแพร่ (กันโพสต์ชนกัน)

@@ -4,6 +4,7 @@
 // in SiteEmailLog (status "logged") so it can be read in เว็บ 2 without mailing anyone.
 // Every email is logged either way.
 // ============================================================
+import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { prisma } from './prisma';
 
@@ -26,7 +27,21 @@ function smtp() {
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 /** Simple branded layout. `paragraphs` are plain text (escaped); `button` is an optional call to action. */
-function layout(title: string, paragraphs: string[], button?: { label: string; url: string }, footnote?: string) {
+/** Unsubscribe link for news emails (no login needed; signed so it only works for that member). */
+const unsubSecret = () => `${process.env.MEMBER_JWT_SECRET || process.env.JWT_SECRET}:unsubscribe`;
+export function unsubscribeToken(memberId: string) {
+    const sig = crypto.createHmac('sha256', unsubSecret()).update(memberId).digest('base64url').slice(0, 32);
+    return `${memberId}.${sig}`;
+}
+export function memberFromUnsubscribeToken(token: string): string | null {
+    const [id, sig] = String(token).split('.');
+    if (!id || !sig) return null;
+    const expected = unsubscribeToken(id).split('.')[1];
+    return sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)) ? id : null;
+}
+export const unsubscribeUrl = (memberId: string) => `${PUBLIC_SITE_URL}/unsubscribe?token=${encodeURIComponent(unsubscribeToken(memberId))}`;
+
+export function layout(title: string, paragraphs: string[], button?: { label: string; url: string }, footnote?: string, unsubscribe?: string) {
     const body = paragraphs.map(p => `<p style="margin:0 0 14px;line-height:1.7">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
     const btn = button
         ? `<p style="margin:22px 0"><a href="${esc(button.url)}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:10px">${esc(button.label)}</a></p>
@@ -39,21 +54,26 @@ function layout(title: string, paragraphs: string[], button?: { label: string; u
 <div style="background:#fff;border-radius:0 0 14px 14px;padding:24px">
 <h1 style="font-size:20px;margin:0 0 16px">${esc(title)}</h1>${body}${btn}${note}
 </div>
-<p style="font-size:12px;color:#94a3b8;text-align:center;margin:16px 0 0">อีเมลนี้ส่งจากระบบอัตโนมัติ กรุณาอย่าตอบกลับ · ${esc(PUBLIC_SITE_URL)}</p>
+<p style="font-size:12px;color:#94a3b8;text-align:center;margin:16px 0 0">${unsubscribe
+    ? `คุณได้รับอีเมลนี้เพราะเป็นสมาชิกเว็บไซต์ · <a href="${esc(unsubscribe)}" style="color:#64748b">ยกเลิกการรับอีเมลข่าวสาร</a>`
+    : 'อีเมลนี้ส่งจากระบบอัตโนมัติ กรุณาอย่าตอบกลับ'} · ${esc(PUBLIC_SITE_URL)}</p>
 </div></body></html>`;
 }
 
 export async function sendMemberEmail(opts: {
     to: string; kind: string; memberId?: string; subject: string;
     title: string; paragraphs: string[]; button?: { label: string; url: string }; footnote?: string;
+    /** news emails: adds the unsubscribe link (footer + List-Unsubscribe header) and links the log to the mailing */
+    mailingId?: string;
 }) {
-    const html = layout(opts.title, opts.paragraphs, opts.button, opts.footnote);
+    const unsub = opts.mailingId && opts.memberId ? unsubscribeUrl(opts.memberId) : undefined;
+    const html = layout(opts.title, opts.paragraphs, opts.button, opts.footnote, unsub);
     const subject = `${opts.subject} | ${ORG}`;
     let status = 'logged';
     let error: string | null = null;
     if (process.env.MEMBER_EMAIL_MODE === 'smtp') {
         try {
-            await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html });
+            await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>` } : undefined });
             status = 'sent';
         } catch (e: any) {
             status = 'failed';
@@ -61,7 +81,7 @@ export async function sendMemberEmail(opts: {
             console.error('[site-mail] send failed:', error);
         }
     }
-    await prisma.siteEmailLog.create({ data: { to: opts.to, subject, kind: opts.kind, html, status, error, memberId: opts.memberId ?? null } });
+    await prisma.siteEmailLog.create({ data: { to: opts.to, subject, kind: opts.kind, html, status, error, memberId: opts.memberId ?? null, mailingId: opts.mailingId ?? null } });
     return status;
 }
 

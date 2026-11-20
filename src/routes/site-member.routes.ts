@@ -4,6 +4,7 @@ import { authenticateToken, authorizePermission } from '../middleware/auth.middl
 import { memberAuth, requireApproved } from '../lib/member-auth';
 import * as m from '../controllers/site-member.controller';
 import * as admin from '../controllers/site-member-admin.controller';
+import * as mailing from '../controllers/site-mailing.controller';
 
 // Requests come from the public website server; the key includes the email so one
 // busy network does not block everyone, while repeated attempts on one account are slowed.
@@ -23,6 +24,7 @@ memberRoutes.post('/login', limiter(20), m.login);
 memberRoutes.post('/forgot-password', limiter(5), m.forgotPassword);
 memberRoutes.post('/reset-password', limiter(10), m.resetPassword);
 
+memberRoutes.post('/unsubscribe', limiter(20), mailing.unsubscribe);
 memberRoutes.get('/me', memberAuth as any, m.me);
 memberRoutes.put('/me', memberAuth as any, m.updateMe);
 memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
@@ -44,5 +46,16 @@ memberAdminRoutes.post('/members/:id/reactivate', ...edit, admin.reactivateMembe
 memberAdminRoutes.post('/members/:id/resend-verification', ...edit, admin.resendVerificationAdmin);
 memberAdminRoutes.put('/members/:id/note', ...edit, admin.updateAdminNote);
 memberAdminRoutes.delete('/members/:id', ...edit, admin.deleteMember);
+// อีเมลข่าวสารถึงสมาชิก
+memberAdminRoutes.get('/mailings', ...view, mailing.listMailings);
+memberAdminRoutes.get('/mailings/meta', ...view, mailing.mailingMeta);
+memberAdminRoutes.post('/mailings/count', ...view, mailing.audienceCount);
+memberAdminRoutes.post('/mailings/preview', ...view, mailing.previewMailing);
+memberAdminRoutes.get('/mailings/:id', ...view, mailing.getMailing);
+memberAdminRoutes.post('/mailings', ...edit, mailing.createMailing);
+memberAdminRoutes.put('/mailings/:id', ...edit, mailing.updateMailing);
+memberAdminRoutes.delete('/mailings/:id', ...edit, mailing.deleteMailing);
+memberAdminRoutes.post('/mailings/:id/test', ...edit, mailing.testMailing);
+memberAdminRoutes.post('/mailings/:id/send', ...edit, mailing.sendMailing);
 memberAdminRoutes.get('/emails', ...view, admin.listEmails);
 memberAdminRoutes.get('/emails/:id', ...view, admin.getEmail);

@@ -87,6 +87,7 @@ export function publicMember(m: any) {
         birthdate: m.birthdate, guardianName: m.guardianName, guardianPhone: m.guardianPhone,
         answers: m.answers, status: m.status, createdAt: m.createdAt, submittedAt: m.submittedAt, reviewedAt: m.reviewedAt,
         reviewNote: m.status === 'rejected' || m.status === 'suspended' ? m.reviewNote : null,
+        emailOptOut: !!m.emailOptOut,
     };
 }
 
@@ -214,7 +215,10 @@ export const updateMe = async (req: MemberRequest, res: Response) => {
         const province = str(req.body.province, 80);
         if (!name) return res.status(400).json({ error: 'กรุณากรอกชื่อ' });
         if (phone && !/^[0-9+\-\s]{8,20}$/.test(phone)) return res.status(400).json({ error: 'รูปแบบเบอร์โทรศัพท์ไม่ถูกต้อง' });
-        const m = await prisma.siteMember.update({ where: { id: req.member!.id }, data: { name, phone: phone || null, province: province || null } });
+        const m = await prisma.siteMember.update({
+            where: { id: req.member!.id },
+            data: { name, phone: phone || null, province: province || null, ...(typeof req.body.emailOptOut === 'boolean' ? { emailOptOut: req.body.emailOptOut } : {}) },
+        });
         res.json(publicMember(m));
     } catch (e) { fail(res, e, 'บันทึกข้อมูลไม่สำเร็จ'); }
 };
