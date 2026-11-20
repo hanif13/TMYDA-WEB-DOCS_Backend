@@ -5,7 +5,7 @@ import { Request, Response } from 'express';
 import path from 'path';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
-import { uploadFile } from '../lib/file-storage';
+import { isSafeStoragePath, signedDownloadUrl, storagePathFromUrl, uploadFile } from '../lib/file-storage';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { clean, SETTING_DEFAULTS, SETTING_SHAPES } from '../lib/site-schema';
 
@@ -319,7 +319,7 @@ function registryNumber(docNo: string) {
 async function registryAnnouncements(where: object = {}) {
     const hidden = await hiddenRegistryIds();
     const docs = await prisma.document.findMany({
-        where: { id: { notIn: hidden }, category: { name: { contains: 'ประกาศ' } }, ...where },
+        where: { AND: [{ id: { notIn: hidden } }, { category: { name: { contains: 'ประกาศ' } } }, where] },
         orderBy: { createdAt: 'desc' },
         select: { id: true, docNo: true, name: true, filePath: true, createdAt: true, department: { select: { name: true } } },
     });
@@ -334,24 +334,47 @@ async function websiteAnnouncements(where: object = {}) {
     return rows.map((r): PublicAnnouncement => ({ ...r, department: null, source: 'website' }));
 }
 
+/** Newest first; same day → higher document number first. */
+const byNewest = (a: PublicAnnouncement, b: PublicAnnouncement) =>
+    b.date.getTime() - a.date.getTime() || b.number.localeCompare(a.number, 'th', { numeric: true });
+
+// The public site previews PDFs through /announcements/:id/file and never gets the file link itself.
+const toPublic = ({ pdfUrl, ...a }: PublicAnnouncement) => ({ ...a, hasPdf: !!pdfUrl });
+
 export async function listPublicAnnouncements(limit?: number) {
-    const all = [...await websiteAnnouncements(), ...await registryAnnouncements()].sort((a, b) => b.date.getTime() - a.date.getTime());
-    return limit ? all.slice(0, limit) : all;
+    const all = [...await websiteAnnouncements(), ...await registryAnnouncements()].sort(byNewest);
+    return (limit ? all.slice(0, limit) : all).map(toPublic);
+}
+
+async function findPublicAnnouncement(id: string) {
+    return id.startsWith(REGISTRY_ID)
+        ? (await registryAnnouncements({ id: id.slice(REGISTRY_ID.length) }))[0]
+        : (await websiteAnnouncements({ id }))[0];
 }
 
 export const publicAnnouncements = async (_req: Request, res: Response) => {
     try { res.json(await listPublicAnnouncements()); } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
 };
 
+/** Stream the PDF of a published announcement (for the in-page preview). */
+export const publicAnnouncementFile = async (req: Request, res: Response) => {
+    try {
+        const found = await findPublicAnnouncement(String(req.params.id));
+        const storagePath = found ? storagePathFromUrl(found.pdfUrl) : null;
+        if (!storagePath || !isSafeStoragePath(storagePath)) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+        const file = await fetch(await signedDownloadUrl(storagePath, 120));
+        if (!file.ok) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+        res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+        res.send(Buffer.from(await file.arrayBuffer()));
+    } catch (e) { fail(res, e, 'โหลดไฟล์ไม่สำเร็จ'); }
+};
+
 export const publicAnnouncementDetail = async (req: Request, res: Response) => {
     try {
-        const id = String(req.params.id);
-        const found = id.startsWith(REGISTRY_ID)
-            ? (await registryAnnouncements({ id: id.slice(REGISTRY_ID.length) }))[0]
-            : (await websiteAnnouncements({ id }))[0];
+        const found = await findPublicAnnouncement(String(req.params.id));
         if (!found) return res.status(404).json({ error: 'ไม่พบประกาศนี้' });
         const others = (await listPublicAnnouncements(6)).filter(a => a.id !== found.id).slice(0, 5);
-        res.json({ ...found, others });
+        res.json({ ...toPublic(found), others });
     } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
 };
 

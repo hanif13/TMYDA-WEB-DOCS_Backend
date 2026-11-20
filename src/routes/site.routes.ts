@@ -62,6 +62,7 @@ sitePublicRoutes.get('/news', site.publicNewsList);
 sitePublicRoutes.get('/news/:slug', site.publicNewsDetail);
 sitePublicRoutes.get('/announcements', site.publicAnnouncements);
 sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
+sitePublicRoutes.get('/announcements/:id/file', site.publicAnnouncementFile);
 sitePublicRoutes.get('/committee', site.publicCommittee);
 sitePublicRoutes.get('/content/:type', content.publicContentList);
 sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
