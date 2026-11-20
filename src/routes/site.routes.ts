@@ -29,6 +29,10 @@ siteAdminRoutes.put('/banners/reorder', ...edit, site.reorderBanners);
 siteAdminRoutes.put('/banners/:id', ...edit, site.updateBanner);
 siteAdminRoutes.delete('/banners/:id', ...edit, site.deleteBanner);
 
+siteAdminRoutes.get('/registry-announcements', ...view, site.listRegistryAnnouncements);
+siteAdminRoutes.put('/registry-announcements', ...edit, site.setRegistryAnnouncementVisibility);
+siteAdminRoutes.put('/registry-announcements/:id', ...edit, site.setRegistryAnnouncementVisibility);
+
 siteAdminRoutes.post('/upload-pdf', ...edit, pdfUpload.single('file'), site.uploadPdf);
 
 siteAdminRoutes.get('/content', ...view, content.listContent);
@@ -58,6 +62,7 @@ sitePublicRoutes.get('/news', site.publicNewsList);
 sitePublicRoutes.get('/news/:slug', site.publicNewsDetail);
 sitePublicRoutes.get('/announcements', site.publicAnnouncements);
 sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
+sitePublicRoutes.get('/committee', site.publicCommittee);
 sitePublicRoutes.get('/content/:type', content.publicContentList);
 sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
 sitePublicRoutes.get('/webboard/:board', content.publicThreads);

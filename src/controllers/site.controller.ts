@@ -259,7 +259,7 @@ export const publicHome = async (_req: Request, res: Response) => {
             readSettings(),
             prisma.siteBanner.findMany({ where: { isActive: true }, orderBy: { order: 'asc' }, select: { id: true, title: true, imageUrl: true, linkUrl: true } }),
             prisma.siteNews.findMany({ where: { isPublished: true, publishedAt: { lte: now } }, orderBy: newsOrder, take: 3, select: publicNewsSelect }),
-            prisma.siteAnnouncement.findMany({ where: { isPublished: true }, orderBy: { date: 'desc' }, take: 3, select: { id: true, number: true, title: true, date: true, pdfUrl: true } }),
+            listPublicAnnouncements(3),
         ]);
         res.json({ settings, banners, news, announcements });
     } catch (e) { fail(res, e, 'โหลดข้อมูลหน้าแรกไม่สำเร็จ'); }
@@ -301,18 +301,104 @@ export const publicNewsDetail = async (req: Request, res: Response) => {
     } catch (e) { fail(res, e, 'โหลดข่าวไม่สำเร็จ'); }
 };
 
+// ─── Announcements: website entries + registry documents (ทะเบียนเอกสาร) ───
+// Registry documents in a "ประกาศ…" category appear automatically unless hidden in เว็บ 2.
+type PublicAnnouncement = { id: string; number: string; title: string; date: Date; pdfUrl: string | null; department: string | null; source: 'website' | 'registry' };
+const REGISTRY_ID = 'doc_';
+// Registry documents hidden from the website (kept in SiteSetting so web 2's Document table is untouched)
+const HIDDEN_KEY = 'registryHidden';
+async function hiddenRegistryIds(): Promise<string[]> {
+    const row = await prisma.siteSetting.findUnique({ where: { key: HIDDEN_KEY } });
+    return Array.isArray(row?.value) ? (row!.value as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+}
+
+function registryNumber(docNo: string) {
+    return /[ก-๙A-Za-z]/.test(docNo) ? docNo : `ประกาศ/คำสั่งที่ ${docNo}`;
+}
+
+async function registryAnnouncements(where: object = {}) {
+    const hidden = await hiddenRegistryIds();
+    const docs = await prisma.document.findMany({
+        where: { id: { notIn: hidden }, category: { name: { contains: 'ประกาศ' } }, ...where },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, docNo: true, name: true, filePath: true, createdAt: true, department: { select: { name: true } } },
+    });
+    return docs.map((d): PublicAnnouncement => ({
+        id: REGISTRY_ID + d.id, number: registryNumber(d.docNo), title: d.name, date: d.createdAt,
+        pdfUrl: d.filePath || null, department: d.department?.name ?? null, source: 'registry',
+    }));
+}
+
+async function websiteAnnouncements(where: object = {}) {
+    const rows = await prisma.siteAnnouncement.findMany({ where: { isPublished: true, ...where }, orderBy: { date: 'desc' }, select: { id: true, number: true, title: true, date: true, pdfUrl: true } });
+    return rows.map((r): PublicAnnouncement => ({ ...r, department: null, source: 'website' }));
+}
+
+export async function listPublicAnnouncements(limit?: number) {
+    const all = [...await websiteAnnouncements(), ...await registryAnnouncements()].sort((a, b) => b.date.getTime() - a.date.getTime());
+    return limit ? all.slice(0, limit) : all;
+}
+
 export const publicAnnouncements = async (_req: Request, res: Response) => {
-    try {
-        res.json(await prisma.siteAnnouncement.findMany({ where: { isPublished: true }, orderBy: { date: 'desc' }, select: { id: true, number: true, title: true, date: true, pdfUrl: true } }));
-    } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
+    try { res.json(await listPublicAnnouncements()); } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
 };
 
 export const publicAnnouncementDetail = async (req: Request, res: Response) => {
     try {
-        const select = { id: true, number: true, title: true, date: true, pdfUrl: true } as const;
-        const item = await prisma.siteAnnouncement.findFirst({ where: { id: String(req.params.id), isPublished: true }, select });
-        if (!item) return res.status(404).json({ error: 'ไม่พบประกาศนี้' });
-        const others = await prisma.siteAnnouncement.findMany({ where: { isPublished: true, id: { not: item.id } }, orderBy: { date: 'desc' }, take: 5, select });
-        res.json({ ...item, others });
+        const id = String(req.params.id);
+        const found = id.startsWith(REGISTRY_ID)
+            ? (await registryAnnouncements({ id: id.slice(REGISTRY_ID.length) }))[0]
+            : (await websiteAnnouncements({ id }))[0];
+        if (!found) return res.status(404).json({ error: 'ไม่พบประกาศนี้' });
+        const others = (await listPublicAnnouncements(6)).filter(a => a.id !== found.id).slice(0, 5);
+        res.json({ ...found, others });
     } catch (e) { fail(res, e, 'โหลดประกาศไม่สำเร็จ'); }
+};
+
+// ─── Committee from the คณะกรรมการ module (public: name, position, photo only) ───
+export const publicCommittee = async (_req: Request, res: Response) => {
+    try {
+        const latest = await prisma.committeeMember.findFirst({ orderBy: { thaiYear: 'desc' }, select: { thaiYear: true } });
+        if (!latest) return res.json({ year: null, departments: [] });
+        const year = latest.thaiYear;
+        // Members link to a department record (which may belong to another year); group by that department.
+        const members = await prisma.committeeMember.findMany({
+            where: { thaiYear: year },
+            orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+            select: { name: true, position: true, photoUrl: true, department: { select: { name: true, order: true, isHiddenInCommittee: true } } },
+        });
+        const groups = new Map<string, { name: string; order: number; members: { name: string; position: string; photoUrl: string | null }[] }>();
+        for (const m of members) {
+            const d = m.department;
+            if (d.isHiddenInCommittee) continue;
+            if (!groups.has(d.name)) groups.set(d.name, { name: d.name, order: d.order, members: [] });
+            groups.get(d.name)!.members.push({ name: m.name, position: m.position, photoUrl: m.photoUrl });
+        }
+        res.json({ year, departments: [...groups.values()].sort((x, y) => x.order - y.order).map(({ name, members }) => ({ name, members })) });
+    } catch (e) { fail(res, e, 'โหลดรายชื่อคณะกรรมการไม่สำเร็จ'); }
+};
+
+// ─── Admin: show/hide registry announcements on the website ───
+export const listRegistryAnnouncements = async (_req: AuthRequest, res: Response) => {
+    try {
+        const hidden = new Set(await hiddenRegistryIds());
+        const docs = await prisma.document.findMany({
+            where: { category: { name: { contains: 'ประกาศ' } } },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, docNo: true, name: true, filePath: true, createdAt: true, thaiYear: true, department: { select: { name: true } } },
+        });
+        res.json(docs.map(d => ({ ...d, hideOnWebsite: hidden.has(d.id) })));
+    } catch (e) { fail(res, e, 'โหลดเอกสารประกาศไม่สำเร็จ'); }
+};
+
+export const setRegistryAnnouncementVisibility = async (req: AuthRequest, res: Response) => {
+    try {
+        const ids: string[] = Array.isArray(req.body.ids) ? req.body.ids.filter((x: unknown) => typeof x === 'string') : [String(req.params.id)];
+        const hide = bool(req.body.hideOnWebsite);
+        const set = new Set(await hiddenRegistryIds());
+        for (const id of ids) { if (hide) set.add(id); else set.delete(id); }
+        const value = [...set];
+        await prisma.siteSetting.upsert({ where: { key: HIDDEN_KEY }, create: { key: HIDDEN_KEY, value }, update: { value } });
+        res.json({ updated: ids.length });
+    } catch (e) { fail(res, e, 'บันทึกไม่สำเร็จ'); }
 };
