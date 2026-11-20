@@ -125,6 +125,7 @@ model ApprovalStep {
   signatureUrl String?
   note         String? // เหตุผลที่ส่งกลับ / หมายเหตุ
   attachmentUrls String[]      @default([]) // เช่น สลิปโอนเงิน
+  restart      Boolean         @default(false) // ส่งกลับแบบเริ่มอนุมัติใหม่ตั้งแต่ขั้นแรก (แก้สาระสำคัญ)
   actedAt      DateTime?
   createdAt    DateTime        @default(now())
 

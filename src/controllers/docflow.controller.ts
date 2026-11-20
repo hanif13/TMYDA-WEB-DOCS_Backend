@@ -113,6 +113,15 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
             // Resubmission: the step that sent it back gets it again; earlier approvals stay
             const returned = r.steps.find(s => s.status === 'returned');
             if (!returned) return res.status(400).json({ error: 'คำขอนี้อยู่ระหว่างการพิจารณา' });
+            if (returned.restart) {
+                // Substantial change: every step signs again, starting from step 1
+                const clear = { actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null, note: null, attachmentUrls: [], restart: false };
+                await prisma.$transaction([
+                    ...r.steps.map(s => prisma.approvalStep.update({ where: { id: s.id }, data: { ...clear, status: s.step === 1 ? 'pending' : 'waiting' } })),
+                    prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
+                ]);
+                return res.json({ ok: true, status: 'รออนุมัติ', restarted: true });
+            }
             await prisma.$transaction([
                 prisma.approvalStep.update({ where: { id: returned.id }, data: { status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, actedAt: null } }),
                 prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
@@ -139,6 +148,13 @@ export const approvalInbox = async (req: AuthRequest, res: Response) => {
             request: { id: s.request.id, requestType: s.request.requestType, department: s.request.department, requestedBy: s.request.requestedBy, createdAt: s.request.createdAt, status: s.request.status, title: String((s.request.fields as any)?.subject || (s.request.fields as any)?.projectName || s.request.requestType) },
         })));
     } catch (e) { fail(res, e, 'โหลดรายการรอพิจารณาไม่สำเร็จ'); }
+};
+
+/** My requests that were sent back to me (sidebar badge on ประวัติคำขอเอกสาร). */
+export const returnedCount = async (req: AuthRequest, res: Response) => {
+    try {
+        res.json({ count: await prisma.documentRequest.count({ where: { requestedById: req.user!.userId, status: 'ส่งกลับแก้ไข' } }) });
+    } catch (e) { fail(res, e, 'โหลดจำนวนไม่สำเร็จ'); }
 };
 
 export const inboxCount = async (req: AuthRequest, res: Response) => {
@@ -204,12 +220,14 @@ export const returnStep = async (req: AuthRequest, res: Response) => {
         if (!step) return;
         const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
         if (!note) return res.status(400).json({ error: 'กรุณาระบุสิ่งที่ต้องแก้ไข' });
+        // restart = after the fix, approval starts again from step 1 (earlier signatures are cleared)
+        const restart = req.body.restart === true && step.step > 1;
         const me = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { name: true, position: true } });
         await prisma.$transaction([
-            prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'returned', note, actorId: req.user!.userId, actorName: me?.name, actorPosition: me?.position, actedAt: new Date() } }),
+            prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'returned', note, restart, actorId: req.user!.userId, actorName: me?.name, actorPosition: me?.position, actedAt: new Date() } }),
             prisma.documentRequest.update({ where: { id: step.requestId }, data: { status: 'ส่งกลับแก้ไข' } }),
         ]);
-        res.json({ ok: true });
+        res.json({ ok: true, restart });
     } catch (e) { fail(res, e, 'ส่งกลับแก้ไขไม่สำเร็จ'); }
 };
 
@@ -221,7 +239,7 @@ export const requestSteps = async (req: AuthRequest, res: Response) => {
         const users = await prisma.user.findMany({ where: { id: { in: r.steps.map(s => s.assigneeId).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
         res.json(r.steps.map(s => ({
             id: s.id, step: s.step, role: s.role, status: s.status, assigneeId: s.assigneeId, assignee: users.find(u => u.id === s.assigneeId)?.name ?? null,
-            actorName: s.actorName, actorPosition: s.actorPosition, note: s.note, attachmentUrls: s.attachmentUrls, actedAt: s.actedAt,
+            actorName: s.actorName, actorPosition: s.actorPosition, note: s.note, restart: s.restart, attachmentUrls: s.attachmentUrls, actedAt: s.actedAt,
         })));
     } catch (e) { fail(res, e, 'โหลดขั้นตอนไม่สำเร็จ'); }
 };

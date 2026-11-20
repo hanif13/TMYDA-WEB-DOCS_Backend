@@ -10,6 +10,7 @@ router.get('/', authenticateToken as any, getDocumentRequests);
 router.post('/preview', authenticateToken as any, flow.previewDraft);
 router.get('/inbox', authenticateToken as any, flow.approvalInbox);
 router.get('/inbox/count', authenticateToken as any, flow.inboxCount);
+router.get('/returned/count', authenticateToken as any, flow.returnedCount);
 router.post('/steps/:id/approve', authenticateToken as any, flow.approveStep);
 router.post('/steps/:id/return', authenticateToken as any, flow.returnStep);
 router.get('/:id/pdf', authenticateToken as any, flow.requestPdf);
