@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
+import { yearFor } from '../lib/year-access';
 // Removed unused doc-utils as createDocument logic handles numbering
 
 export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
@@ -47,7 +48,7 @@ export const createDocumentRequest = async (req: AuthRequest, res: Response) => 
                 requestedBy, // The display name
                 requestedById: user?.userId, // The unique identifier
                 fields: fields || {},
-                ...(thaiYear && { thaiYear: parseInt(thaiYear as string) })
+                thaiYear: yearFor(req, thaiYear)
             }
         });
         

@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { context } from '../lib/context';
+import { yearFor } from '../lib/year-access';
 
 // GET /api/events
 export const getEvents = async (req: AuthRequest, res: Response) => {
@@ -57,7 +58,7 @@ export const createEvent = async (req: AuthRequest, res: Response) => {
                 location: location || null,
                 description: description || null,
                 color: color || null,
-                thaiYear: thaiYear || 2569,
+                thaiYear: yearFor(req, thaiYear),
             },
             include: {
                 department: { select: { id: true, name: true, theme: true } }

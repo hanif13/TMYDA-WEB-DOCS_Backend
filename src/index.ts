@@ -39,7 +39,7 @@ app.use(cors({
     origin: (process.env.CORS_ORIGIN || 'http://localhost:3000').split(',').map(o => o.trim()),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Year'] // X-Year = working year (lib/year-access)
 }));
 app.use(morgan('dev'));
 app.use(express.json());

@@ -4,7 +4,8 @@ import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { parse } from 'csv-parse/sync';
-import { getDefaultPermissions, PERMISSION_CATALOG, ROLE_PRESETS } from '../config/permissions.config';
+import { getDefaultPermissions, hasPermission, PERMISSION_CATALOG, ROLE_PRESETS } from '../config/permissions.config';
+import { yearsOf } from '../lib/year-access';
 
 // Valid roles
 const VALID_ROLES = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'VIEWER'];
@@ -18,38 +19,85 @@ const ROLE_LABELS: Record<string, string> = {
     VIEWER: 'ผู้ใช้ทั่วไป',
 };
 
+// ════════════════════════════════════════════════════════════
+// Users are shared (login, name, contact, signature); role, permissions, unit, position and
+// access level live per working year in UserYear. The fields role/permissions/department/
+// subDepartment/position in these endpoints always mean "in the working year (X-Year)".
+// ════════════════════════════════════════════════════════════
+const YEAR_ROLES = ['ADMIN', 'FINANCE', 'VIEWER'];
+const isSuper = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN';
+
+/** Resolve a unit (id or name) to the department record of a given year. */
+async function deptInYear(value: unknown, year: number) {
+    const v = typeof value === 'string' ? value.trim() : '';
+    if (!v) return null;
+    const byId = await prisma.department.findUnique({ where: { id: v } }).catch(() => null);
+    if (byId) return byId.thaiYear === year ? byId : await prisma.department.findFirst({ where: { name: byId.name, thaiYear: year } });
+    return prisma.department.findFirst({ where: { name: v, thaiYear: year } });
+}
+
+type UserWithYears = Awaited<ReturnType<typeof loadUsers>>[number];
+function loadUsers(where: any) {
+    return prisma.user.findMany({
+        where,
+        include: { years: { include: { department: true }, orderBy: { thaiYear: 'desc' } } },
+        orderBy: { createdAt: 'desc' },
+    });
+}
+
+/** A user as seen from one working year. */
+function asOfYear(u: UserWithYears, year: number, full: boolean) {
+    const m = u.years.find(y => y.thaiYear === year);
+    const superAdmin = u.role === 'SUPER_ADMIN';
+    const base = {
+        id: u.id, name: u.name, username: u.username,
+        role: superAdmin ? 'SUPER_ADMIN' : (m?.role ?? 'VIEWER'),
+        department: m?.department ?? null,
+        createdAt: u.createdAt,
+    };
+    if (!full) return base;
+    return {
+        ...base,
+        permissions: superAdmin ? u.permissions : (m?.permissions ?? []),
+        departmentId: m?.departmentId ?? null,
+        subDepartment: m?.subDepartment ?? null,
+        position: m?.position ?? u.position,
+        access: superAdmin ? 'edit' : (m?.access ?? null),
+        email: u.email, phoneNumber: u.phoneNumber, facebook: u.facebook,
+        signatureUrl: u.signatureUrl,
+        years: u.years.map(y => ({ thaiYear: y.thaiYear, access: y.access, role: y.role, department: y.department?.name ?? null })),
+    };
+}
+
+/** Can the caller manage users of this year? (SUPER_ADMIN, or users.edit with edit access in that year) */
+async function canManageYear(req: AuthRequest, year: number) {
+    if (isSuper(req)) return true;
+    if (year === req.user!.year) return hasPermission(req.user!.permissions, 'users.edit');
+    const m = await prisma.userYear.findUnique({ where: { userId_thaiYear: { userId: req.user!.userId, thaiYear: year } } });
+    return !!m && m.access === 'edit' && hasPermission(m.permissions, 'users.edit');
+}
+
+/** Non-super admins may only touch accounts that belong to their working year (and never a SUPER_ADMIN). */
+async function targetInMyYear(req: AuthRequest, id: string) {
+    const u = await prisma.user.findUnique({ where: { id }, include: { years: { select: { thaiYear: true } } } });
+    if (!u) return { user: null, ok: false };
+    if (isSuper(req)) return { user: u, ok: true };
+    return { user: u, ok: u.role !== 'SUPER_ADMIN' && u.years.some(y => y.thaiYear === req.user!.year) };
+}
+
+// GET /api/users            → people of the working year (+ SUPER_ADMINs)
+// GET /api/users?scope=all  → every account, short form (to add someone back into this year)
 export const getUsers = async (req: AuthRequest, res: Response) => {
     try {
-        const currentUser = req.user;
-        const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
-
-        const users = await prisma.user.findMany({
-            include: { department: true },
-            orderBy: { createdAt: 'desc' }
-        });
-        
-        // Map to exclude sensitive fields if not SUPER_ADMIN
-        const usersFiltered = users.map(user => {
-            if (isSuperAdmin) {
-                return {
-                    ...user,
-                    passwordHash: undefined // security
-                };
-            }
-            
-            // For others, only return non-sensitive fields
-            return {
-                id: user.id,
-                name: user.name,
-                username: user.username,
-                role: user.role,
-                department: user.department,
-                createdAt: user.createdAt
-                // phone, email, facebook etc are EXCLUDED
-            };
-        });
-        
-        return res.json(usersFiltered);
+        const year = req.user!.year;
+        const full = isSuper(req) || hasPermission(req.user!.permissions, 'users.edit');
+        if (req.query.scope === 'all') {
+            if (!full) return res.status(403).json({ error: 'ไม่มีสิทธิ์' });
+            const all = await loadUsers({});
+            return res.json(all.map(u => ({ id: u.id, name: u.name, username: u.username, superAdmin: u.role === 'SUPER_ADMIN', years: u.years.map(y => y.thaiYear) })));
+        }
+        const users = await loadUsers({ OR: [{ years: { some: { thaiYear: year } } }, { role: 'SUPER_ADMIN' }] });
+        return res.json(users.map(u => asOfYear(u, year, full)));
     } catch (error) {
         console.error("Error fetching users:", error);
         return res.status(500).json({ error: "Failed to fetch users" });
@@ -60,30 +108,17 @@ export const getProfile = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            include: { department: true }
-        });
-
+        const [user] = await loadUsers({ id: userId });
         if (!user) return res.status(404).json({ error: 'User not found' });
-
+        const v = asOfYear(user, req.user!.year, true) as any;
         return res.json({
-            id: user.id,
-            username: user.username,
-            name: user.name,
-            role: user.role,
-            roleLabel: ROLE_LABELS[user.role] || user.role,
-            permissions: user.permissions,
-            department: user.department?.name,
-            departmentId: user.departmentId,
-            email: user.email,
-            phoneNumber: user.phoneNumber,
-            subDepartment: user.subDepartment,
-            position: user.position,
-            signatureUrl: user.signatureUrl,
-            facebook: user.facebook,
-            createdAt: user.createdAt,
+            ...v,
+            roleLabel: ROLE_LABELS[v.role] || v.role,
+            // effective rights in the working year (view-only years have editing rights removed)
+            permissions: req.user!.permissions,
+            department: v.department?.name ?? null,
+            year: req.user!.year,
+            availableYears: await yearsOf({ id: user.id, role: user.role }),
         });
     } catch (error) {
         console.error("Error fetching profile:", error);
@@ -91,166 +126,127 @@ export const getProfile = async (req: AuthRequest, res: Response) => {
     }
 };
 
-export const createUser = async (req: Request, res: Response) => {
+export const createUser = async (req: AuthRequest, res: Response) => {
     try {
-        const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment } = req.body;
+        const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment, position, access } = req.body;
+        const year = req.user!.year;
         const targetRole = role || 'VIEWER';
-
-        // Validate role
-        if (!VALID_ROLES.includes(targetRole)) {
-            return res.status(400).json({ error: `Role ไม่ถูกต้อง กรุณาระบุ: ${VALID_ROLES.join(', ')}` });
-        }
-
-        // Limit SUPER_ADMIN to max 3
+        if (![...YEAR_ROLES, 'SUPER_ADMIN'].includes(targetRole)) return res.status(400).json({ error: `Role ไม่ถูกต้อง กรุณาระบุ: ${VALID_ROLES.join(', ')}` });
         if (targetRole === 'SUPER_ADMIN') {
-            const count = await prisma.user.count({ where: { role: 'SUPER_ADMIN' } });
-            if (count >= MAX_SUPER_ADMINS) {
-                return res.status(400).json({ error: `ไม่สามารถสร้างผู้ดูแลระบบได้มากกว่า ${MAX_SUPER_ADMINS} คน` });
-            }
+            if (!isSuper(req)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่ตั้งผู้ดูแลระบบได้' });
+            if ((await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) >= MAX_SUPER_ADMINS) return res.status(400).json({ error: `ไม่สามารถสร้างผู้ดูแลระบบได้มากกว่า ${MAX_SUPER_ADMINS} คน` });
         }
-        
-        let finalDeptId = bodyDeptId || department;
-        if (finalDeptId && finalDeptId.length <= 10) {
-            // If it's a short string, assume it's a department name and try to find the ID
-            const dept = await prisma.department.findFirst({ 
-                where: { name: finalDeptId },
-                orderBy: { thaiYear: 'desc' }
-            });
-            if (dept) finalDeptId = dept.id;
-        }
+        const dept = await deptInYear(bodyDeptId || department, year);
+        const perms = Array.isArray(permissions) ? permissions.map(String) : getDefaultPermissions(targetRole);
+        const passwordHash = await bcrypt.hash(password || '123456', 10);
 
-        const passwordHash = password ? await bcrypt.hash(password, 10) : await bcrypt.hash('123456', 10);
-        
         const newUser = await prisma.user.create({
             data: {
-                username,
-                passwordHash,
-                role: targetRole,
-                name: name || username,
-                departmentId: finalDeptId || null,
-                email: email || null,
-                phoneNumber: phoneNumber || null,
-                subDepartment: subDepartment || null,
-                facebook: facebook || null,
-                permissions: (permissions && Array.isArray(permissions)) ? permissions : getDefaultPermissions(targetRole)
+                username, passwordHash, name: name || username,
+                role: targetRole, permissions: perms, // legacy mirror; authority is UserYear (except SUPER_ADMIN)
+                departmentId: dept?.id ?? null, subDepartment: subDepartment || null, position: position || null,
+                email: email || null, phoneNumber: phoneNumber || null, facebook: facebook || null,
+                years: targetRole === 'SUPER_ADMIN' ? undefined : {
+                    create: { thaiYear: year, role: targetRole, permissions: perms, access: access === 'view' ? 'view' : 'edit', departmentId: dept?.id ?? null, subDepartment: subDepartment || null, position: position || null },
+                },
             },
-            include: { department: true }
         });
-        
-        return res.status(201).json(newUser);
+        const [u] = await loadUsers({ id: newUser.id });
+        return res.status(201).json(asOfYear(u, year, true));
     } catch (error: any) {
         console.error("Error creating user:", error);
-        if (error.code === 'P2002') {
-            return res.status(400).json({ error: "ชื่อผู้ใช้นี้มีอยู่แล้ว" });
-        }
+        if (error.code === 'P2002') return res.status(400).json({ error: "ชื่อผู้ใช้นี้มีอยู่แล้ว" });
         return res.status(500).json({ error: "Failed to create user" });
     }
 };
 
-export const updateUser = async (req: Request, res: Response) => {
+/** Update account fields + this year's role / permissions / unit / position / access. */
+export const updateUser = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
-        const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment } = req.body;
-        
-        let updateData: any = {};
-        if (username) updateData.username = username;
-        if (name) updateData.name = name;
-        if (email !== undefined) updateData.email = email;
-        if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-        if (facebook !== undefined) updateData.facebook = facebook;
-        if (subDepartment !== undefined) updateData.subDepartment = subDepartment;
+        const year = req.user!.year;
+        const { user: target, ok } = await targetInMyYear(req, id);
+        if (!target) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+        if (!ok) return res.status(403).json({ error: `ผู้ใช้นี้ไม่ได้อยู่ในปี ${year}` });
+        const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment, position, access } = req.body;
+
+        const account: any = {};
+        if (username) account.username = username;
+        if (name) account.name = name;
+        if (email !== undefined) account.email = email;
+        if (phoneNumber !== undefined) account.phoneNumber = phoneNumber;
+        if (facebook !== undefined) account.facebook = facebook;
+        if (password) account.passwordHash = await bcrypt.hash(password, 10);
 
         if (role) {
-            if (!VALID_ROLES.includes(role)) {
-                return res.status(400).json({ error: `Role ไม่ถูกต้อง` });
+            if (![...YEAR_ROLES, 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Role ไม่ถูกต้อง' });
+            const toSuper = role === 'SUPER_ADMIN', wasSuper = target.role === 'SUPER_ADMIN';
+            if ((toSuper || wasSuper) && toSuper !== wasSuper) {
+                if (!isSuper(req)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่เปลี่ยนสถานะผู้ดูแลระบบได้' });
+                if (toSuper && (await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) >= MAX_SUPER_ADMINS) return res.status(400).json({ error: `ไม่สามารถมีผู้ดูแลระบบได้มากกว่า ${MAX_SUPER_ADMINS} คน` });
+                if (wasSuper && (await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) <= 1) return res.status(400).json({ error: 'ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน' });
             }
-
-            // If changing to SUPER_ADMIN, check limit
-            if (role === 'SUPER_ADMIN') {
-                const currentUser = await prisma.user.findUnique({ where: { id } });
-                if (currentUser?.role !== 'SUPER_ADMIN') {
-                    const count = await prisma.user.count({ where: { role: 'SUPER_ADMIN' } });
-                    if (count >= MAX_SUPER_ADMINS) {
-                        return res.status(400).json({ error: `ไม่สามารถมีผู้ดูแลระบบได้มากกว่า ${MAX_SUPER_ADMINS} คน` });
-                    }
-                }
-            }
-            updateData.role = role;
+            account.role = role;
         }
 
-        // If permissions provided explicitly, use them; otherwise default from role
-        if (permissions && Array.isArray(permissions)) {
-            updateData.permissions = permissions;
-        } else if (role) {
-            updateData.permissions = getDefaultPermissions(role);
+        const yearData: any = {};
+        if (role && role !== 'SUPER_ADMIN') yearData.role = role;
+        if (Array.isArray(permissions)) yearData.permissions = permissions.map(String);
+        else if (role && role !== 'SUPER_ADMIN') yearData.permissions = getDefaultPermissions(role);
+        if (bodyDeptId !== undefined || department !== undefined) yearData.departmentId = (await deptInYear(bodyDeptId || department, year))?.id ?? null;
+        if (subDepartment !== undefined) yearData.subDepartment = subDepartment || null;
+        if (position !== undefined) yearData.position = typeof position === 'string' ? position.trim().slice(0, 200) || null : null;
+        if (access === 'view' || access === 'edit') {
+            if (id === req.user!.userId && access === 'view' && !isSuper(req)) return res.status(400).json({ error: 'ตั้งปีนี้ของตัวเองเป็นดูอย่างเดียวไม่ได้' });
+            yearData.access = access;
         }
-        
-        const deptToUse = bodyDeptId || department;
-        if (deptToUse) {
-            if (deptToUse.length > 10) {
-                updateData.departmentId = deptToUse;
-            } else {
-                const dept = await prisma.department.findFirst({ 
-                    where: { name: deptToUse },
-                    orderBy: { thaiYear: 'desc' }
+
+        await prisma.$transaction(async tx => {
+            if (Object.keys(account).length) await tx.user.update({ where: { id }, data: account });
+            if (Object.keys(yearData).length && (account.role ?? target.role) !== 'SUPER_ADMIN') {
+                await tx.userYear.upsert({
+                    where: { userId_thaiYear: { userId: id, thaiYear: year } },
+                    create: { userId: id, thaiYear: year, role: yearData.role ?? 'VIEWER', permissions: yearData.permissions ?? getDefaultPermissions('VIEWER'), ...yearData },
+                    update: yearData,
                 });
-                if (dept) updateData.departmentId = dept.id;
             }
-        }
-
-        if (password) {
-            updateData.passwordHash = await bcrypt.hash(password, 10);
-        }
-
-        const updatedUser = await prisma.user.update({
-            where: { id },
-            data: updateData,
-            include: { department: true }
         });
-        
-        return res.json(updatedUser);
-    } catch (error) {
+        const [u] = await loadUsers({ id });
+        return res.json(asOfYear(u, year, true));
+    } catch (error: any) {
         console.error("Error updating user:", error);
+        if (error.code === 'P2002') return res.status(400).json({ error: "ชื่อผู้ใช้นี้มีอยู่แล้ว" });
         return res.status(500).json({ error: "Failed to update user" });
     }
 };
 
+/** Own profile: contact details for the account; unit/position for the working year. */
 export const updateMe = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-
+        const year = req.user!.year;
         const { name, email, phoneNumber, facebook, departmentId, subDepartment, position } = req.body;
 
-        const updateData: any = {};
-        if (name) updateData.name = name;
-        if (email !== undefined) updateData.email = email;
-        if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-        if (facebook !== undefined) updateData.facebook = facebook;
-        if (departmentId !== undefined) updateData.departmentId = departmentId;
-        if (subDepartment !== undefined) updateData.subDepartment = subDepartment;
-        if (position !== undefined) updateData.position = typeof position === 'string' ? position.trim().slice(0, 200) || null : null;
+        const account: any = {};
+        if (name) account.name = name;
+        if (email !== undefined) account.email = email;
+        if (phoneNumber !== undefined) account.phoneNumber = phoneNumber;
+        if (facebook !== undefined) account.facebook = facebook;
+        if (Object.keys(account).length) await prisma.user.update({ where: { id: userId }, data: account });
 
-        const updatedUser = await prisma.user.update({
-            where: { id: userId },
-            data: updateData,
-            include: { department: true }
-        });
-
-        return res.json({
-            id: updatedUser.id,
-            username: updatedUser.username,
-            name: updatedUser.name,
-            role: updatedUser.role,
-            department: updatedUser.department?.name,
-            departmentId: updatedUser.departmentId,
-            email: updatedUser.email,
-            phoneNumber: updatedUser.phoneNumber,
-            subDepartment: updatedUser.subDepartment,
-            position: updatedUser.position,
-            signatureUrl: updatedUser.signatureUrl,
-            facebook: updatedUser.facebook
-        });
+        const m = year ? await prisma.userYear.findUnique({ where: { userId_thaiYear: { userId, thaiYear: year } } }) : null;
+        if (m) {
+            const data: any = {};
+            if (subDepartment !== undefined) data.subDepartment = subDepartment || null;
+            if (position !== undefined) data.position = typeof position === 'string' ? position.trim().slice(0, 200) || null : null;
+            // The unit decides หัวหน้าหน่วย approvals, so a user may only pick it while it is still empty
+            if (departmentId && !m.departmentId) data.departmentId = (await deptInYear(departmentId, year))?.id ?? null;
+            if (Object.keys(data).length) await prisma.userYear.update({ where: { id: m.id }, data });
+        } else if (position !== undefined) {
+            await prisma.user.update({ where: { id: userId }, data: { position: typeof position === 'string' ? position.trim().slice(0, 200) || null : null } });
+        }
+        return getProfile(req, res);
     } catch (error) {
         console.error("Error updating profile:", error);
         return res.status(500).json({ error: "Failed to update profile" });
@@ -293,28 +289,28 @@ export const changePassword = async (req: AuthRequest, res: Response) => {
     }
 };
 
+/**
+ * DELETE /api/users/:id → take the person out of the working year (their account and other years stay).
+ * DELETE /api/users/:id?everywhere=1 → delete the account itself (SUPER_ADMIN only).
+ */
 export const deleteUser = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
-        const currentUserId = req.user?.userId;
+        if (id === req.user?.userId) return res.status(400).json({ error: "ไม่สามารถลบตัวเองได้" });
+        const { user: target, ok } = await targetInMyYear(req, id);
+        if (!target) return res.status(404).json({ error: "ไม่พบผู้ใช้" });
+        if (!ok) return res.status(403).json({ error: `ผู้ใช้นี้ไม่ได้อยู่ในปี ${req.user!.year}` });
 
-        // 1. Prevent deleting self
-        if (id === currentUserId) {
-            return res.status(400).json({ error: "ไม่สามารถลบตัวเองได้" });
-        }
-
-        const userToDelete = await prisma.user.findUnique({ where: { id } });
-        if (!userToDelete) return res.status(404).json({ error: "ไม่พบผู้ใช้" });
-
-        // 2. Prevent deleting last SUPER_ADMIN
-        if (userToDelete.role === 'SUPER_ADMIN') {
-            const adminCount = await prisma.user.count({ where: { role: 'SUPER_ADMIN' } });
-            if (adminCount <= 1) {
+        if (req.query.everywhere === '1') {
+            if (!isSuper(req)) return res.status(403).json({ error: 'ลบบัญชีถาวรได้เฉพาะผู้ดูแลระบบ' });
+            if (target.role === 'SUPER_ADMIN' && (await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) <= 1) {
                 return res.status(400).json({ error: "ไม่สามารถลบผู้ดูแลระบบคนสุดท้ายได้" });
             }
+            await prisma.user.delete({ where: { id } });
+            return res.status(204).send();
         }
-
-        await prisma.user.delete({ where: { id } });
+        if (target.role === 'SUPER_ADMIN') return res.status(400).json({ error: 'ผู้ดูแลระบบเข้าได้ทุกปี — ใช้ "ลบบัญชีถาวร" แทน' });
+        await prisma.userYear.deleteMany({ where: { userId: id, thaiYear: req.user!.year } });
         return res.status(204).send();
     } catch (error: any) {
         console.error("Error deleting user:", error);
@@ -322,29 +318,81 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
     }
 };
 
-export const updatePermissions = async (req: Request, res: Response) => {
+export const updatePermissions = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
         const { permissions } = req.body;
-        
-        if (!Array.isArray(permissions)) {
-            return res.status(400).json({ error: "Permissions must be an array" });
+        if (!Array.isArray(permissions)) return res.status(400).json({ error: "Permissions must be an array" });
+        const { user: target, ok } = await targetInMyYear(req, id);
+        if (!target) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+        if (!ok) return res.status(403).json({ error: `ผู้ใช้นี้ไม่ได้อยู่ในปี ${req.user!.year}` });
+        if (target.role === 'SUPER_ADMIN') {
+            await prisma.user.update({ where: { id }, data: { permissions } });
+        } else {
+            await prisma.userYear.update({ where: { userId_thaiYear: { userId: id, thaiYear: req.user!.year } }, data: { permissions: permissions.map(String) } });
         }
-
-        const updatedUser = await prisma.user.update({
-            where: { id: id },
-            data: { permissions },
-            include: { department: true }
-        });
-        
-        return res.json(updatedUser);
+        const [u] = await loadUsers({ id });
+        return res.json(asOfYear(u, req.user!.year, true));
     } catch (error) {
         console.error("Error updating permissions:", error);
         return res.status(500).json({ error: "Failed to update permissions" });
     }
 };
 
-export const bulkUploadUsers = async (req: Request, res: Response) => {
+/**
+ * PUT /api/users/:id/years/:year  body: { access?: 'edit'|'view' }
+ * Give a person access to a year (copying role/permissions/unit from their latest year), or change
+ * the access level. DELETE removes the year. Needs users.edit in THAT year (or SUPER_ADMIN).
+ */
+export const setUserYear = async (req: AuthRequest, res: Response) => {
+    try {
+        const id = String(req.params.id), year = Number(req.params.year);
+        if (!year) return res.status(400).json({ error: 'ระบุปี' });
+        if (!(await prisma.annualPlan.findUnique({ where: { thaiYear: year } }))) return res.status(400).json({ error: `ยังไม่มีปีการทำงาน ${year}` });
+        if (!(await canManageYear(req, year))) return res.status(403).json({ error: `คุณไม่มีสิทธิ์จัดการผู้ใช้ของปี ${year}` });
+        const target = await prisma.user.findUnique({ where: { id }, include: { years: { include: { department: true }, orderBy: { thaiYear: 'desc' } } } });
+        if (!target) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+        if (target.role === 'SUPER_ADMIN') return res.status(400).json({ error: 'ผู้ดูแลระบบเข้าได้ทุกปีอยู่แล้ว' });
+        const access = req.body?.access === 'view' ? 'view' : 'edit';
+        if (id === req.user!.userId && access === 'view' && !isSuper(req)) return res.status(400).json({ error: 'ตั้งปีของตัวเองเป็นดูอย่างเดียวไม่ได้' });
+        const existing = target.years.find(y => y.thaiYear === year);
+        if (existing) {
+            await prisma.userYear.update({ where: { id: existing.id }, data: { access } });
+        } else {
+            // Start from the nearest year they already have (same unit name in the new year, if it exists)
+            const src = [...target.years].sort((a, b) => Math.abs(a.thaiYear - year) - Math.abs(b.thaiYear - year))[0];
+            const dept = src?.department ? await prisma.department.findFirst({ where: { name: src.department.name, thaiYear: year } }) : null;
+            await prisma.userYear.create({
+                data: {
+                    userId: id, thaiYear: year, access,
+                    role: src?.role ?? 'VIEWER', permissions: src?.permissions ?? getDefaultPermissions('VIEWER'),
+                    departmentId: dept?.id ?? null, subDepartment: src?.subDepartment ?? null, position: src?.position ?? null,
+                },
+            });
+        }
+        const [u] = await loadUsers({ id });
+        return res.json(asOfYear(u, req.user!.year, true));
+    } catch (error) {
+        console.error('Error setting user year:', error);
+        return res.status(500).json({ error: 'บันทึกปีการทำงานของผู้ใช้ไม่สำเร็จ' });
+    }
+};
+
+export const removeUserYear = async (req: AuthRequest, res: Response) => {
+    try {
+        const id = String(req.params.id), year = Number(req.params.year);
+        if (!(await canManageYear(req, year))) return res.status(403).json({ error: `คุณไม่มีสิทธิ์จัดการผู้ใช้ของปี ${year}` });
+        if (id === req.user!.userId && year === req.user!.year && !isSuper(req)) return res.status(400).json({ error: 'นำตัวเองออกจากปีที่กำลังทำงานอยู่ไม่ได้' });
+        await prisma.userYear.deleteMany({ where: { userId: id, thaiYear: year } });
+        const [u] = await loadUsers({ id });
+        return u ? res.json(asOfYear(u, req.user!.year, true)) : res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+    } catch (error) {
+        console.error('Error removing user year:', error);
+        return res.status(500).json({ error: 'นำผู้ใช้ออกจากปีไม่สำเร็จ' });
+    }
+};
+
+export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: "ไม่มีไฟล์อัปโหลด" });
@@ -377,9 +425,15 @@ export const bulkUploadUsers = async (req: Request, res: Response) => {
         };
 
         // Cache departments for performance
-        const allDepts = await prisma.department.findMany({
-            orderBy: { thaiYear: 'desc' }
-        });
+        // Units of the working year only; every row lands in the working year
+        const year = req.user!.year;
+        const allDepts = await prisma.department.findMany({ where: { thaiYear: year } });
+        const putInYear = (userId: string, role: string, permissions: string[], departmentId: string | null, subDepartment: string | null) =>
+            role === 'SUPER_ADMIN' ? Promise.resolve() : prisma.userYear.upsert({
+                where: { userId_thaiYear: { userId, thaiYear: year } },
+                create: { userId, thaiYear: year, role, permissions, departmentId, subDepartment },
+                update: { role, permissions, ...(departmentId ? { departmentId } : {}), ...(subDepartment ? { subDepartment } : {}) },
+            });
 
         for (const [index, record] of (records as any[]).entries()) {
             try {
@@ -410,6 +464,11 @@ export const bulkUploadUsers = async (req: Request, res: Response) => {
 
                 // Check for existing user
                 const existingUser = await prisma.user.findUnique({ where: { username } });
+                if (req.user!.role !== 'SUPER_ADMIN' && (targetRole === 'SUPER_ADMIN' || existingUser?.role === 'SUPER_ADMIN')) {
+                    results.failed++;
+                    results.errors.push({ row: index + 2, error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการบัญชีผู้ดูแลระบบได้' });
+                    continue;
+                }
 
                 if (existingUser) {
                     // Update
@@ -424,6 +483,7 @@ export const bulkUploadUsers = async (req: Request, res: Response) => {
                             permissions
                         }
                     });
+                    await putInYear(existingUser.id, targetRole, permissions, deptId, subDeptName || null);
                     results.updated++;
                     results.success++;
                 } else {
@@ -437,7 +497,7 @@ export const bulkUploadUsers = async (req: Request, res: Response) => {
                         }
                     }
 
-                    await prisma.user.create({
+                    const created = await prisma.user.create({
                         data: {
                             username,
                             passwordHash,
@@ -448,6 +508,7 @@ export const bulkUploadUsers = async (req: Request, res: Response) => {
                             permissions
                         }
                     });
+                    await putInYear(created.id, targetRole, permissions, deptId, subDeptName || null);
                     results.success++;
                 }
             } catch (err: any) {

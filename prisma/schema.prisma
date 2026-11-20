@@ -29,6 +29,7 @@ model User {
   approvalActions  ApprovalStep[]    @relation("StepActor")
   mediaPosts       MediaPost[]       @relation("MediaRequester")
   mediaReviews     MediaPost[]       @relation("MediaReviewer")
+  years            UserYear[]
   department       Department?       @relation(fields: [departmentId], references: [id])
   activityLogs     ActivityLog[]
 }
@@ -51,6 +52,7 @@ model Department {
   projects               Project[]
   transactions           Transaction[]
   users                  User[]
+  yearMembers            UserYear[]
 
   @@unique([name, thaiYear])
   @@index([thaiYear])
@@ -534,4 +536,26 @@ model MediaPost {
 
   @@index([publishAt])
   @@index([status])
+}
+
+// สิทธิ์ของผู้ใช้แยกตามปีการทำงาน: ปีไหนไม่มีแถวนี้ = เข้าปีนั้นไม่ได้ (ยกเว้น SUPER_ADMIN)
+// role: ADMIN | FINANCE | VIEWER (SUPER_ADMIN อยู่ที่ User.role และเข้าได้ทุกปี)
+// access: edit | view (ดูอย่างเดียว — ตัดสิทธิ์แก้ไขทั้งหมดของปีนั้น)
+model UserYear {
+  id            String      @id @default(uuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  thaiYear      Int
+  role          String      @default("VIEWER")
+  permissions   String[]    @default([])
+  access        String      @default("edit")
+  departmentId  String?
+  department    Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  subDepartment String?
+  position      String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([userId, thaiYear])
+  @@index([thaiYear])
 }

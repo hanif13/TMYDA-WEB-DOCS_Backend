@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
 import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { generateNextDocNo } from '../lib/doc-utils';
+import { yearFor } from '../lib/year-access';
 
 const isUUID = (str: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
@@ -28,7 +30,7 @@ export const getDocuments = async (req: Request, res: Response) => {
     }
 };
 
-export const createDocument = async (req: Request, res: Response) => {
+export const createDocument = async (req: AuthRequest, res: Response) => {
     try {
         console.log("Create Document Request Body:", req.body);
         const { name, departmentId, categoryId, uploadedById, thaiYear, year: yearBody } = req.body; // docNo is ignored
@@ -39,7 +41,7 @@ export const createDocument = async (req: Request, res: Response) => {
         let realDeptId = departmentId;
         let realCatId = categoryId;
         let realUploaderId = uploadedById;
-        const docYear = thaiYear ? Number(thaiYear) : (yearBody ? Number(yearBody) : 2567);
+        const docYear = yearFor(req, thaiYear || yearBody);
 
         if (departmentId) {
             let dept;
@@ -86,7 +88,7 @@ export const createDocument = async (req: Request, res: Response) => {
         }
 
         const thaiYearVal = thaiYear || yearBody;
-        const finalYear = thaiYearVal ? Number(thaiYearVal) : 2569;
+        const finalYear = yearFor(req, thaiYearVal);
 
         if (categoryId) {
             let cat;

@@ -9,6 +9,7 @@ import {
 } from '../controllers/committee.controller';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import { upload } from '../middleware/upload';
+import { recordInYear, yearOf } from '../lib/year-access';
 
 const router = Router();
 
@@ -18,7 +19,7 @@ router.put('/reorder', authenticateToken as any, authorizePermission('committee.
 
 // Handle single image upload for committee member
 router.post('/', authenticateToken as any, authorizePermission('committee.edit') as any, upload.single('image'), createCommitteeMember);
-router.patch('/:id', authenticateToken as any, authorizePermission('committee.edit') as any, upload.single('image'), updateCommitteeMember);
-router.delete('/:id', authenticateToken as any, authorizePermission('committee.edit') as any, deleteCommitteeMember);
+router.patch('/:id', authenticateToken as any, recordInYear(yearOf.committee) as any, authorizePermission('committee.edit') as any, upload.single('image'), updateCommitteeMember);
+router.delete('/:id', authenticateToken as any, recordInYear(yearOf.committee) as any, authorizePermission('committee.edit') as any, deleteCommitteeMember);
 
 export default router;

@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
 import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { syncProjectBudgetUsed } from '../utils/budget.sync';
+import { yearFor } from '../lib/year-access';
 
 export const getTransactions = async (req: Request, res: Response) => {
     try {
@@ -22,7 +24,7 @@ export const getTransactions = async (req: Request, res: Response) => {
     }
 };
 
-export const createTransaction = async (req: Request, res: Response) => {
+export const createTransaction = async (req: AuthRequest, res: Response) => {
     try {
         const { date, type, departmentId, category, amount, title, thaiYear, year: yearBody, docRef, projectId, months, note } = req.body;
         const file = req.file;
@@ -61,7 +63,7 @@ export const createTransaction = async (req: Request, res: Response) => {
                 claimedBy: req.body.claimedBy || "",
                 recordedBy: req.body.recordedBy || "",
                 slipUrl,
-                thaiYear: thaiYearVal ? Number(thaiYearVal) : 2569
+                thaiYear: yearFor(req, thaiYearVal)
             },
             include: { department: true, project: true }
         });
@@ -145,7 +147,7 @@ export const getFinanceSummary = async (req: Request, res: Response) => {
     }
 };
 
-export const updateTransaction = async (req: Request, res: Response) => {
+export const updateTransaction = async (req: AuthRequest, res: Response) => {
     const id = req.params.id as string;
     try {
         const { date, type, departmentId, category, amount, title, thaiYear, docRef, projectId, months, note, recordedBy } = req.body;
@@ -187,7 +189,7 @@ export const updateTransaction = async (req: Request, res: Response) => {
                 ...(req.body.claimedBy !== undefined && { claimedBy: req.body.claimedBy || "" }),
                 ...(recordedBy !== undefined && { recordedBy: recordedBy || "" }),
                 slipUrl,
-                ...(thaiYear && { thaiYear: Number(thaiYear) })
+                ...(thaiYear && { thaiYear: yearFor(req, thaiYear) })
             },
             include: { department: true, project: true }
         });

@@ -3,10 +3,23 @@ import { prisma } from '../lib/prisma';
 import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { syncAnnualPlanTotalUsed } from '../utils/budget.sync';
+import { AuthRequest } from '../middleware/auth.middleware';
+import { hasPermission } from '../config/permissions.config';
 
-export const getAnnualPlans = async (req: Request, res: Response) => {
+const isSuper = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN';
+/** Plans outside the working year are invisible to everyone but SUPER_ADMIN. */
+async function planInMyYear(req: AuthRequest, planId: string) {
+    if (isSuper(req)) return true;
+    const plan = await prisma.annualPlan.findUnique({ where: { id: planId }, select: { thaiYear: true } });
+    return !!plan && plan.thaiYear === req.user!.year;
+}
+/** Opening a new year copies people and units, so it needs the settings right (or SUPER_ADMIN). */
+const canManageYears = (req: AuthRequest) => isSuper(req) || hasPermission(req.user?.permissions ?? [], 'settings.edit');
+
+export const getAnnualPlans = async (req: AuthRequest, res: Response) => {
     try {
         const plans = await prisma.annualPlan.findMany({
+            where: isSuper(req) ? undefined : { thaiYear: req.user!.year },
             include: {
                 projects: {
                     include: { 
@@ -26,9 +39,12 @@ export const getAnnualPlans = async (req: Request, res: Response) => {
     }
 };
 
-export const getAnnualYears = async (req: Request, res: Response) => {
+export const getAnnualYears = async (req: AuthRequest, res: Response) => {
     try {
+        // Only the years this account may open, each with its access level (edit / view)
+        const memberships = isSuper(req) ? null : await prisma.userYear.findMany({ where: { userId: req.user!.userId }, select: { thaiYear: true, access: true } });
         const years = await prisma.annualPlan.findMany({
+            where: memberships ? { thaiYear: { in: memberships.map(m => m.thaiYear) } } : undefined,
             select: {
                 id: true,
                 year: true,
@@ -39,16 +55,17 @@ export const getAnnualYears = async (req: Request, res: Response) => {
             },
             orderBy: { year: 'desc' }
         });
-        return res.json(years);
+        return res.json(years.map(y => ({ ...y, access: memberships ? memberships.find(m => m.thaiYear === y.thaiYear)?.access ?? 'view' : 'edit' })));
     } catch (error) {
         console.error("Error fetching annual years:", error);
         return res.status(500).json({ error: "Failed to fetch annual years" });
     }
 };
 
-export const createProject = async (req: Request, res: Response) => {
+export const createProject = async (req: AuthRequest, res: Response) => {
     try {
         const { name, departmentId, subDepartment, projectType, lead, budget, quarter, annualPlanId, months, isUnplanned, projectNumber, announcementDoc } = req.body;
+        if (!(await planInMyYear(req, String(annualPlanId)))) return res.status(403).json({ error: 'เพิ่มโครงการได้เฉพาะในปีทำงานของคุณ' });
         
         const newProject = await prisma.project.create({
             data: {
@@ -85,19 +102,61 @@ export const createProject = async (req: Request, res: Response) => {
     }
 };
 
-export const createAnnualPlan = async (req: Request, res: Response) => {
+/**
+ * Open a new working year. Optionally copy selected units and people from another year
+ * (body: copyFromYear, departmentIds[], userIds[]). Nothing else is carried over.
+ */
+export const createAnnualPlan = async (req: AuthRequest, res: Response) => {
     try {
+        if (!canManageYears(req)) return res.status(403).json({ error: 'ต้องมีสิทธิ์ตั้งค่าระบบจึงจะเปิดปีการทำงานใหม่ได้' });
         const { year, thaiYear, label } = req.body;
-        const newPlan = await prisma.annualPlan.create({
-            data: {
-                year: Number(year),
-                thaiYear: Number(thaiYear),
-                label,
-                totalBudget: 0,
-                totalUsed: 0
+        const newYear = Number(thaiYear);
+        const from = req.body.copyFromYear ? Number(req.body.copyFromYear) : null;
+        const deptIds: string[] = Array.isArray(req.body.departmentIds) ? req.body.departmentIds.map(String) : [];
+        const userIds: string[] = Array.isArray(req.body.userIds) ? req.body.userIds.map(String) : [];
+        if (from && !isSuper(req) && !(await prisma.userYear.findUnique({ where: { userId_thaiYear: { userId: req.user!.userId, thaiYear: from } } }))) {
+            return res.status(403).json({ error: `คุณไม่มีสิทธิ์ในปี ${from}` });
+        }
+
+        const result = await prisma.$transaction(async tx => {
+            const newPlan = await tx.annualPlan.create({ data: { year: Number(year), thaiYear: newYear, label, totalBudget: 0, totalUsed: 0 } });
+            let departments = 0, people = 0;
+            if (from) {
+                // 1) units
+                const srcDepts = await tx.department.findMany({ where: { thaiYear: from, id: { in: deptIds } } });
+                const nameToNew = new Map<string, string>();
+                for (const d of srcDepts) {
+                    const nd = await tx.department.upsert({
+                        where: { name_thaiYear: { name: d.name, thaiYear: newYear } },
+                        create: { name: d.name, subDepts: d.subDepts, theme: d.theme, order: d.order, thaiYear: newYear, isCommitteeOnly: d.isCommitteeOnly, isHiddenInCommittee: d.isHiddenInCommittee },
+                        update: {},
+                    });
+                    nameToNew.set(d.name, nd.id);
+                    departments++;
+                }
+                // 2) people, with their role / permissions / unit of the source year
+                const srcPeople = await tx.userYear.findMany({ where: { thaiYear: from, userId: { in: userIds } }, include: { department: { select: { name: true } } } });
+                for (const m of srcPeople) {
+                    await tx.userYear.upsert({
+                        where: { userId_thaiYear: { userId: m.userId, thaiYear: newYear } },
+                        create: { userId: m.userId, thaiYear: newYear, role: m.role, permissions: m.permissions, access: 'edit', departmentId: m.department ? nameToNew.get(m.department.name) ?? null : null, subDepartment: m.subDepartment, position: m.position },
+                        update: {},
+                    });
+                    people++;
+                }
             }
+            // Whoever opens the year can work in it
+            if (!isSuper(req)) {
+                const mine = await tx.userYear.findUnique({ where: { userId_thaiYear: { userId: req.user!.userId, thaiYear: req.user!.year } } });
+                if (mine) await tx.userYear.upsert({
+                    where: { userId_thaiYear: { userId: mine.userId, thaiYear: newYear } },
+                    create: { userId: mine.userId, thaiYear: newYear, role: mine.role, permissions: mine.permissions, access: 'edit', subDepartment: mine.subDepartment, position: mine.position },
+                    update: {},
+                });
+            }
+            return { ...newPlan, copied: { departments, people } };
         });
-        return res.status(201).json(newPlan);
+        return res.status(201).json(result);
     } catch (error: any) {
         console.error("Error creating annual plan:", error);
         if (error.code === 'P2002') {
@@ -269,9 +328,10 @@ export const deleteProject = async (req: Request, res: Response) => {
     }
 };
 
-export const updateAnnualPlan = async (req: Request, res: Response) => {
+export const updateAnnualPlan = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
+        if (!(await planInMyYear(req, id))) return res.status(403).json({ error: 'แก้ไขได้เฉพาะปีทำงานของคุณ' });
         const { year, thaiYear, label } = req.body;
         
         const updated = await prisma.annualPlan.update({
@@ -293,9 +353,10 @@ export const updateAnnualPlan = async (req: Request, res: Response) => {
     }
 };
 
-export const deleteAnnualPlan = async (req: Request, res: Response) => {
+export const deleteAnnualPlan = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
+        if (!canManageYears(req) || !(await planInMyYear(req, id))) return res.status(403).json({ error: 'ลบได้เฉพาะปีทำงานของคุณ และต้องมีสิทธิ์ตั้งค่าระบบ' });
         
         // First find all project IDs in this plan to delete their transactions
         const projectIds = (await prisma.project.findMany({
@@ -317,12 +378,13 @@ export const deleteAnnualPlan = async (req: Request, res: Response) => {
     }
 };
 
-export const createProjectBulk = async (req: Request, res: Response) => {
+export const createProjectBulk = async (req: AuthRequest, res: Response) => {
     try {
         const { projects, annualPlanId } = req.body;
         if (!Array.isArray(projects) || !annualPlanId) {
             return res.status(400).json({ error: "Invalid data format or missing annualPlanId." });
         }
+        if (!(await planInMyYear(req, String(annualPlanId)))) return res.status(403).json({ error: 'เพิ่มโครงการได้เฉพาะในปีทำงานของคุณ' });
         
         let totalBudgetToAdd = 0;
         
@@ -360,5 +422,32 @@ export const createProjectBulk = async (req: Request, res: Response) => {
     } catch (error) {
         console.error("Error bulk creating projects:", error);
         return res.status(500).json({ error: "Failed to import projects" });
+    }
+};
+
+/** What can be copied into a new year: units and people of a source year (for the checklist). */
+export const getCopySource = async (req: AuthRequest, res: Response) => {
+    try {
+        if (!canManageYears(req)) return res.status(403).json({ error: 'ต้องมีสิทธิ์ตั้งค่าระบบ' });
+        const year = Number(req.query.from);
+        if (!year) return res.status(400).json({ error: 'ระบุปีต้นทาง' });
+        if (!isSuper(req) && !(await prisma.userYear.findUnique({ where: { userId_thaiYear: { userId: req.user!.userId, thaiYear: year } } }))) {
+            return res.status(403).json({ error: `คุณไม่มีสิทธิ์ในปี ${year}` });
+        }
+        const [departments, people] = await Promise.all([
+            prisma.department.findMany({ where: { thaiYear: year }, orderBy: { order: 'asc' }, select: { id: true, name: true, isCommitteeOnly: true } }),
+            prisma.userYear.findMany({
+                where: { thaiYear: year },
+                select: { role: true, position: true, department: { select: { name: true } }, user: { select: { id: true, name: true, username: true } } },
+            }),
+        ]);
+        people.sort((a, b) => a.user.name.localeCompare(b.user.name, 'th'));
+        res.json({
+            departments,
+            users: people.map(p => ({ id: p.user.id, name: p.user.name, username: p.user.username, role: p.role, position: p.position, department: p.department?.name ?? null })),
+        });
+    } catch (error) {
+        console.error('Error loading copy source:', error);
+        res.status(500).json({ error: 'โหลดข้อมูลปีต้นทางไม่สำเร็จ' });
     }
 };

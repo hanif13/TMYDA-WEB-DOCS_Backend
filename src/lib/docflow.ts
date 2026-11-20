@@ -12,6 +12,7 @@ import { uploadFile } from './file-storage';
 import { renderPdf } from './pdf/render';
 import { buildDocument, typeId, DOC_TYPES, type Approval, type Person } from './pdf/templates';
 import { thaiYearNow } from './pdf/thai';
+import { personInYear } from './year-access';
 
 /** Types signed by one named person (the signer chosen in the form). */
 export const SIGNER_FLOW = new Set([
@@ -79,13 +80,10 @@ export function documentTitle(fields: Record<string, any>, type: string) {
     return String(fields.subject || fields.projectName || DOC_TYPES[typeId(type)] || type).trim().slice(0, 250);
 }
 
-type RequestRow = { id: string; requestType: string; department: string; fields: any; requestedById: string | null };
+type RequestRow = { id: string; requestType: string; department: string; fields: any; requestedById: string | null; thaiYear?: number };
 
-async function personOf(userId: string | null | undefined): Promise<Person | null> {
-    if (!userId) return null;
-    const u = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, position: true, signatureUrl: true } });
-    return u ? { name: u.name, position: u.position, signatureUrl: u.signatureUrl } : null;
-}
+/** Writer as of the request's year (position is per working year). */
+const personOf = (userId: string | null | undefined, year?: number): Promise<Person | null> => personInYear(userId, year);
 
 /** Signature boxes for a chain: the writer first (projects), then every step except "transfer". */
 async function chainParts(req: RequestRow) {
@@ -98,7 +96,7 @@ async function chainParts(req: RequestRow) {
         return { role: ROLE_TITLE[role] ?? role, person: s ? { name: s.actorName ?? '', position: s.actorPosition, signatureUrl: s.signatureUrl, date: s.actedAt } : null };
     });
     const fields = req.fields ?? {};
-    const profile = await personOf(req.requestedById);
+    const profile = await personOf(req.requestedById, req.thaiYear);
     const requester: Person = {
         name: fields.leaderName || fields.requesterName || profile?.name || '',
         position: fields.requesterSubDept || profile?.position || 'ผู้รับผิดชอบโครงการ',
@@ -158,7 +156,7 @@ export async function issueRequest(requestId: string, signer: Person | null) {
 
     // 2) Render + upload; roll the number back if that fails so it can be reused
     try {
-        const pdf = await renderRequest(req, { draft: false, docNo: doc.docNo, issuedAt, signer: signer ?? (SIGNER_FLOW.has(type) ? null : await personOf(req.requestedById)) });
+        const pdf = await renderRequest(req, { draft: false, docNo: doc.docNo, issuedAt, signer: signer ?? (SIGNER_FLOW.has(type) ? null : await personOf(req.requestedById, req.thaiYear)) });
         const url = await uploadFile(`documents/doc-${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`, pdf, 'application/pdf');
         await prisma.$transaction([
             prisma.document.update({ where: { id: doc.id }, data: { filePath: url } }),

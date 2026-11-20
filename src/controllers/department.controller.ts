@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
+import { yearFor } from '../lib/year-access';
 
 export const getDepartments = async (req: Request, res: Response) => {
     try {
@@ -49,10 +51,10 @@ export const getDepartments = async (req: Request, res: Response) => {
     }
 };
 
-export const createDepartment = async (req: Request, res: Response) => {
+export const createDepartment = async (req: AuthRequest, res: Response) => {
     try {
         const { name, subDepts, theme, order, thaiYear, isCommitteeOnly } = req.body;
-        const yearInt = thaiYear ? parseInt(thaiYear.toString()) : 2567;
+        const yearInt = yearFor(req, thaiYear);
         const isCommittee = isCommitteeOnly === true || isCommitteeOnly === 'true';
 
         // Use upsert to prevent UniqueConstraint error when auto-creating from CSV

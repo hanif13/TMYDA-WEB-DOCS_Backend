@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
+import { AuthRequest } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
 import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
+import { yearFor } from '../lib/year-access';
 
 export const getCommitteeMembers = async (req: Request, res: Response) => {
     try {
@@ -24,7 +26,7 @@ export const getCommitteeMembers = async (req: Request, res: Response) => {
     }
 };
 
-export const createCommitteeMember = async (req: Request, res: Response) => {
+export const createCommitteeMember = async (req: AuthRequest, res: Response) => {
     try {
         const { name, position, role, departmentId, phoneNumber, email, occupation, order, thaiYear } = req.body;
         const file = req.file;
@@ -47,7 +49,7 @@ export const createCommitteeMember = async (req: Request, res: Response) => {
                 occupation: occupation || null,
                 order: order ? parseInt(order.toString()) : 0,
                 photoUrl,
-                thaiYear: thaiYear ? Number(thaiYear) : 2567
+                thaiYear: yearFor(req, thaiYear)
             },
             include: { department: true }
         });
@@ -59,7 +61,7 @@ export const createCommitteeMember = async (req: Request, res: Response) => {
     }
 };
 
-export const updateCommitteeMember = async (req: Request, res: Response) => {
+export const updateCommitteeMember = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
         const { name, position, role, departmentId, phoneNumber, email, occupation, order } = req.body;
@@ -73,7 +75,7 @@ export const updateCommitteeMember = async (req: Request, res: Response) => {
         if (email !== undefined) updateData.email = email;
         if (occupation !== undefined) updateData.occupation = occupation;
         if (order !== undefined) updateData.order = parseInt(order.toString());
-        if (req.body.thaiYear !== undefined) updateData.thaiYear = Number(req.body.thaiYear);
+        if (req.body.thaiYear !== undefined) updateData.thaiYear = yearFor(req, req.body.thaiYear);
 
         let replacedPhotoUrl: string | null = null;
         if (file) {
@@ -112,7 +114,7 @@ export const deleteCommitteeMember = async (req: Request, res: Response) => {
     }
 };
 
-export const createCommitteeBulk = async (req: Request, res: Response) => {
+export const createCommitteeBulk = async (req: AuthRequest, res: Response) => {
     try {
         const { committees } = req.body;
         
@@ -129,7 +131,7 @@ export const createCommitteeBulk = async (req: Request, res: Response) => {
                 email: comm.email || null,
                 photoUrl: comm.photoUrl || comm.imageUrl || "",
                 order: comm.order || 0,
-                thaiYear: comm.thaiYear ? Number(comm.thaiYear) : 2567
+                thaiYear: yearFor(req, comm.thaiYear)
             }))
         });
 

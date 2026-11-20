@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma';
 import { context } from '../lib/context';
 import { hasPermission as checkPermission } from '../config/permissions.config';
+import { applyYear } from '../lib/year-access';
 
 // Extend Express Request to include user
 export interface AuthRequest extends Request {
@@ -12,6 +13,11 @@ export interface AuthRequest extends Request {
         username: string;
         role: string;
         permissions: string[];
+        /** working year (X-Year) and this user's rights in it — see lib/year-access */
+        year: number;
+        access: string;
+        departmentId: string | null;
+        departmentName: string | null;
     };
 }
 
@@ -46,8 +52,16 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
             userId: userInDb.id,
             username: userInDb.username,
             role: userInDb.role,
-            permissions: userInDb.permissions
+            permissions: userInDb.permissions,
+            year: 0, access: 'view', departmentId: null, departmentName: null,
         };
+        // Role / permissions / department of the working year (403 if the year is not granted)
+        try {
+            if (!(await applyYear(req, res, userInDb))) return;
+        } catch (e) {
+            console.error('Working-year check failed:', e);
+            return res.status(500).json({ error: 'ตรวจสอบสิทธิ์ปีการทำงานไม่สำเร็จ' });
+        }
         
         const store = context.getStore();
         if (store) {

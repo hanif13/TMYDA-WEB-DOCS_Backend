@@ -14,7 +14,7 @@ export const login = async (req: Request, res: Response) => {
 
         const user = await prisma.user.findUnique({
             where: { username: normalizedUsername },
-            include: { department: true }
+            include: { department: true, years: { include: { department: true }, orderBy: { thaiYear: 'desc' } } }
         });
 
         if (!user) {
@@ -44,16 +44,21 @@ export const login = async (req: Request, res: Response) => {
             { expiresIn: '24h' }
         );
 
+        // Rights shown right after login = the latest year this person works in
+        // (the portal refreshes them for the year it opens; the API always re-checks)
+        const isSuper = user.role === 'SUPER_ADMIN';
+        const latest = isSuper ? null : user.years[0] ?? null;
         return res.json({
             token,
             user: {
                 id: user.id,
                 username: user.username,
                 name: user.name,
-                role: user.role,
-                permissions: user.permissions,
-                department: user.department?.name,
-                subDepartment: user.subDepartment
+                role: isSuper ? 'SUPER_ADMIN' : (latest?.role ?? 'VIEWER'),
+                permissions: isSuper ? user.permissions : (latest?.permissions ?? []),
+                department: isSuper ? user.department?.name : latest?.department?.name,
+                subDepartment: isSuper ? user.subDepartment : latest?.subDepartment,
+                years: isSuper ? null : user.years.map(y => y.thaiYear),
             }
         });
     } catch (error) {

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { 
     getUsers, createUser, updatePermissions, deleteUser, 
     updateUser, changePassword, getProfile, updateMe,
-    bulkUploadUsers, getPermissionsCatalog
+    bulkUploadUsers, getPermissionsCatalog, setUserYear, removeUserYear
 } from '../controllers/user.controller';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import multer from 'multer';
@@ -27,6 +27,9 @@ router.post('/', authenticateToken as any, authorizePermission('users.edit') as 
 router.post('/upload', authenticateToken as any, authorizePermission('users.edit') as any, upload.single('file'), bulkUploadUsers);
 router.put('/:id', authenticateToken as any, authorizePermission('users.edit') as any, updateUser);
 router.delete('/:id', authenticateToken as any, authorizePermission('users.edit') as any, deleteUser);
+// Year access (rights checked against the target year inside the controller)
+router.put('/:id/years/:year', authenticateToken as any, setUserYear);
+router.delete('/:id/years/:year', authenticateToken as any, removeUserYear);
 router.patch('/:id/permissions', authenticateToken as any, authorizePermission('users.edit') as any, updatePermissions);
 
 export default router;
