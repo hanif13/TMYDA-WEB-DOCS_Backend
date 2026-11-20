@@ -6,7 +6,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import { clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
+import { CATEGORY_TYPES, clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const optStr = (v: unknown) => str(v) || null;
@@ -39,15 +39,22 @@ function contentFields(type: string, body: any): { error: string } | { fields: a
     if (!def) return { error: 'ไม่รู้จักประเภทเนื้อหานี้' };
     const title = str(body.title);
     if (!title) return { error: 'กรุณากรอกชื่อ/หัวข้อ' };
-    const category = optStr(body.category);
+    let category = optStr(body.category);
     if (def.categories && (!category || !def.categories.includes(category))) return { error: 'กรุณาเลือกหมวดหมู่' };
+    const data = clean(def.data, body.data);
+    if (CATEGORY_TYPES[type]) {
+        // Several categories allowed; `category` keeps the first one (older readers, sorting)
+        const cats: string[] = Array.from(new Set<string>(data.categories?.length ? data.categories : category ? [category] : []));
+        data.categories = cats;
+        category = cats[0] ?? null;
+    }
     return {
         fields: {
             title,
             category,
             coverUrl: optStr(body.coverUrl),
             fileUrl: optStr(body.fileUrl),
-            data: clean(def.data, body.data),
+            data,
             date: parseDate(body.date),
             isPublished: body.isPublished === undefined ? true : bool(body.isPublished),
         },
@@ -246,7 +253,7 @@ export const publicContentList = async (req: Request, res: Response) => {
         if (!CONTENT_TYPES[type]) return res.status(404).json({ error: 'ไม่พบหมวดนี้' });
         const where: any = { type, isPublished: true };
         const category = str(req.query.category);
-        if (category) where.category = category;
+        if (category) where.OR = [{ category }, { data: { path: ['categories'], array_contains: [category] } }];
         res.json(await prisma.siteContent.findMany({ where, orderBy: contentOrder, select: publicContentSelect }));
     } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
 };
@@ -301,4 +308,84 @@ export const publicThreadDetail = async (req: Request, res: Response) => {
         if (!item) return res.status(404).json({ error: 'ไม่พบกระทู้นี้' });
         res.json(item);
     } catch (e) { fail(res, e, 'โหลดกระทู้ไม่สำเร็จ'); }
+};
+
+// ─── Category lists (จัดการหมวดหมู่) ─────────────────────────
+// Stored in SiteSetting "contentCategories" as { type: string[] }. Values already used by items
+// are always listed, so nothing is hidden by an older free-text category.
+const CATEGORY_KEY = 'contentCategories';
+
+async function categoryLists() {
+    const row = await prisma.siteSetting.findUnique({ where: { key: CATEGORY_KEY } });
+    const saved = ((row?.value ?? {}) as Record<string, unknown>);
+    const items = await prisma.siteContent.findMany({ where: { type: { in: Object.keys(CATEGORY_TYPES) } }, select: { type: true, category: true, data: true } });
+    const out: Record<string, string[]> = {};
+    for (const [type, defaults] of Object.entries(CATEGORY_TYPES)) {
+        const list = Array.isArray(saved[type]) ? (saved[type] as unknown[]).filter((x): x is string => typeof x === 'string') : defaults;
+        const used = items.filter(i => i.type === type).flatMap(i => {
+            const d = i.data as any;
+            return Array.isArray(d?.categories) && d.categories.length ? d.categories : i.category ? [i.category] : [];
+        });
+        out[type] = Array.from(new Set([...list, ...used].map(x => String(x).trim()).filter(Boolean)));
+    }
+    return out;
+}
+async function saveCategoryList(type: string, list: string[]) {
+    const row = await prisma.siteSetting.findUnique({ where: { key: CATEGORY_KEY } });
+    const value = { ...((row?.value ?? {}) as object), [type]: list };
+    await prisma.siteSetting.upsert({ where: { key: CATEGORY_KEY }, create: { key: CATEGORY_KEY, value }, update: { value } });
+}
+const cleanName = (v: unknown) => str(v).replace(/\s+/g, ' ').slice(0, 60);
+
+/** Rewrite every item of a type: rename or remove one category. */
+async function rewriteItems(type: string, from: string, to: string | null) {
+    const items = await prisma.siteContent.findMany({ where: { type } });
+    for (const it of items) {
+        const d = (it.data ?? {}) as any;
+        const cats: string[] = Array.isArray(d.categories) && d.categories.length ? d.categories : it.category ? [it.category] : [];
+        if (!cats.includes(from)) continue;
+        const next = Array.from(new Set(cats.flatMap(c => (c === from ? (to ? [to] : []) : [c]))));
+        await prisma.siteContent.update({ where: { id: it.id }, data: { category: next[0] ?? null, data: { ...d, categories: next } } });
+    }
+}
+
+export const getCategories = async (_req: Request, res: Response) => {
+    try { res.json(await categoryLists()); } catch (e) { fail(res, e, 'โหลดหมวดหมู่ไม่สำเร็จ'); }
+};
+
+/** PUT /api/site/categories/:type  body: { items: string[] } — add / reorder */
+export const putCategories = async (req: AuthRequest, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        if (!CATEGORY_TYPES[type]) return res.status(400).json({ error: 'ประเภทนี้ไม่มีหมวดหมู่' });
+        const items = Array.isArray(req.body?.items) ? Array.from(new Set(req.body.items.map(cleanName).filter(Boolean))) as string[] : null;
+        if (!items) return res.status(400).json({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' });
+        await saveCategoryList(type, items.slice(0, 100));
+        res.json((await categoryLists())[type]);
+    } catch (e) { fail(res, e, 'บันทึกหมวดหมู่ไม่สำเร็จ'); }
+};
+
+/** POST /api/site/categories/:type/rename  body: { from, to } — also renames it on every item */
+export const renameCategory = async (req: AuthRequest, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        const from = cleanName(req.body?.from), to = cleanName(req.body?.to);
+        if (!CATEGORY_TYPES[type] || !from || !to) return res.status(400).json({ error: 'ระบุชื่อหมวดเดิมและชื่อใหม่' });
+        const list = (await categoryLists())[type];
+        await saveCategoryList(type, Array.from(new Set(list.map(c => (c === from ? to : c)))));
+        await rewriteItems(type, from, to);
+        res.json((await categoryLists())[type]);
+    } catch (e) { fail(res, e, 'เปลี่ยนชื่อหมวดหมู่ไม่สำเร็จ'); }
+};
+
+/** POST /api/site/categories/:type/delete  body: { name } — removes it from the list and from items */
+export const deleteCategory = async (req: AuthRequest, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        const name = cleanName(req.body?.name);
+        if (!CATEGORY_TYPES[type] || !name) return res.status(400).json({ error: 'ระบุหมวดหมู่' });
+        await rewriteItems(type, name, null);
+        await saveCategoryList(type, (await categoryLists())[type].filter(c => c !== name));
+        res.json((await categoryLists())[type]);
+    } catch (e) { fail(res, e, 'ลบหมวดหมู่ไม่สำเร็จ'); }
 };

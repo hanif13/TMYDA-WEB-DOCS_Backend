@@ -102,7 +102,11 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
     article: {
         label: 'บทความ',
         categories: ['academic', 'encyclopedia', 'biography', 'youth-advice'],
-        data: { excerpt: 's', body: 's', tags: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's' },
+        data: {
+            excerpt: 's', body: 's', tags: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's',
+            // posts moved over from the news page keep their album, video and origin
+            images: 'S', videoUrl: 's', sourceUrl: 's', department: 's', isPinned: 'b',
+        },
     },
     course: {
         label: 'หลักสูตร',
@@ -120,16 +124,25 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
     },
     book: {
         label: 'หนังสือแนะนำ',
-        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's' },
+        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's', categories: 'S' },
     },
     video: {
         label: 'วิดีโอแนะนำ',
-        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's' },
+        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's', categories: 'S' },
     },
-    qa: { label: 'Youth Care Q&A', data: { answer: 's' } },
-    recommended: { label: 'รายการแนะนำ', data: { kind: 's', source: 's', description: 's', url: 's' } },
+    qa: { label: 'Youth Care Q&A', data: { answer: 's', categories: 'S' } },
+    recommended: { label: 'รายการแนะนำ', data: { kind: 's', source: 's', description: 's', url: 's', categories: 'S' } },
     committee: { label: 'คณะกรรมการ', data: { position: 's', tone: 's' } },
-    partner: { label: 'เครือข่ายพันธมิตร', data: { description: 's', url: 's' } },
+    partner: { label: 'เครือข่ายพันธมิตร', data: { description: 's', url: 's', categories: 'S' } },
+};
+
+/** Types whose categories are managed lists (web 2 → จัดการหมวดหมู่); an item may have several. */
+export const CATEGORY_TYPES: Record<string, string[]> = {
+    qa: ['ครอบครัว', 'การเรียน', 'สุขภาพใจ', 'ความสัมพันธ์', 'ศาสนา', 'สื่อออนไลน์'],
+    recommended: ['พอดแคสต์', 'บทความ', 'คลิปเสียง', 'เว็บไซต์', 'แอปพลิเคชัน'],
+    book: [],
+    video: [],
+    partner: ['องค์กรศาสนา', 'การศึกษา', 'เยาวชน', 'สื่อ', 'ภาคประชาสังคม'],
 };
 
 export const WEBBOARDS = ['youth-care', 'general'] as const;

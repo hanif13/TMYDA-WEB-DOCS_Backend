@@ -37,6 +37,10 @@ siteAdminRoutes.put('/registry-announcements/:id', ...edit, site.setRegistryAnno
 
 siteAdminRoutes.post('/upload-pdf', ...edit, pdfUpload.single('file'), site.uploadPdf);
 
+siteAdminRoutes.get('/categories', ...view, content.getCategories);
+siteAdminRoutes.put('/categories/:type', ...edit, content.putCategories);
+siteAdminRoutes.post('/categories/:type/rename', ...edit, content.renameCategory);
+siteAdminRoutes.post('/categories/:type/delete', ...edit, content.deleteCategory);
 siteAdminRoutes.get('/content', ...view, content.listContent);
 siteAdminRoutes.post('/content', ...edit, content.createContent);
 siteAdminRoutes.put('/content/reorder', ...edit, content.reorderContent);
@@ -66,6 +70,7 @@ sitePublicRoutes.get('/announcements', site.publicAnnouncements);
 sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
 sitePublicRoutes.get('/announcements/:id/file', site.publicAnnouncementFile);
 sitePublicRoutes.get('/committee', site.publicCommittee);
+sitePublicRoutes.get('/categories', content.getCategories);
 sitePublicRoutes.get('/content/:type', content.publicContentList);
 sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
 sitePublicRoutes.get('/webboard/:board', content.publicThreads);
