@@ -1,0 +1,304 @@
+// ============================================================
+// เว็บไซต์หลัก — list content (knowledge hub, committee, partners)
+// and webboard moderation. Admin CRUD + public read API.
+// ============================================================
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { AuthRequest } from '../middleware/auth.middleware';
+import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
+import { clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const optStr = (v: unknown) => str(v) || null;
+const bool = (v: unknown) => v === true || v === 'true';
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function parseDate(v: unknown): Date | null {
+    if (!v) return null;
+    const d = new Date(String(v));
+    return isNaN(d.getTime()) ? null : d;
+}
+
+const fail = (res: Response, err: unknown, msg: string) => {
+    console.error(msg, err);
+    return res.status(500).json({ error: msg });
+};
+
+/** Slug from the given value, else from the latin part of the title, else type + time. */
+function makeSlug(given: unknown, title: string, type: string) {
+    const s = str(given).toLowerCase();
+    if (SLUG_RE.test(s)) return s;
+    const latin = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    const id = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    return latin ? `${latin}-${id}` : `${type}-${id}`;
+}
+
+/** Validate a request body for a content type. Returns the fields or an error message. */
+function contentFields(type: string, body: any): { error: string } | { fields: any } {
+    const def = CONTENT_TYPES[type];
+    if (!def) return { error: 'ไม่รู้จักประเภทเนื้อหานี้' };
+    const title = str(body.title);
+    if (!title) return { error: 'กรุณากรอกชื่อ/หัวข้อ' };
+    const category = optStr(body.category);
+    if (def.categories && (!category || !def.categories.includes(category))) return { error: 'กรุณาเลือกหมวดหมู่' };
+    return {
+        fields: {
+            title,
+            category,
+            coverUrl: optStr(body.coverUrl),
+            fileUrl: optStr(body.fileUrl),
+            data: clean(def.data, body.data),
+            date: parseDate(body.date),
+            isPublished: body.isPublished === undefined ? true : bool(body.isPublished),
+        },
+    };
+}
+
+const urlsOf = (item: { coverUrl: string | null; fileUrl: string | null; data: unknown }) =>
+    [item.coverUrl, item.fileUrl, ...collectStorageUrls(item.data)].filter((u): u is string => !!u);
+
+const contentOrder = [{ order: 'asc' as const }, { date: { sort: 'desc' as const, nulls: 'last' as const } }, { createdAt: 'desc' as const }];
+
+// ─── Admin: content ──────────────────────────────────────────
+export const listContent = async (req: AuthRequest, res: Response) => {
+    try {
+        const type = str(req.query.type);
+        if (!CONTENT_TYPES[type]) return res.status(400).json({ error: 'ไม่รู้จักประเภทเนื้อหานี้' });
+        res.json(await prisma.siteContent.findMany({ where: { type }, orderBy: contentOrder }));
+    } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
+};
+
+export const createContent = async (req: AuthRequest, res: Response) => {
+    try {
+        const type = str(req.body.type);
+        const r = contentFields(type, req.body);
+        if ('error' in r) return res.status(400).json({ error: r.error });
+        const slug = makeSlug(req.body.slug, r.fields.title, type);
+        if (await prisma.siteContent.findUnique({ where: { type_slug: { type, slug } } })) {
+            return res.status(409).json({ error: 'ลิงก์ (slug) นี้ถูกใช้แล้ว' });
+        }
+        const last = await prisma.siteContent.findFirst({ where: { type }, orderBy: { order: 'desc' } });
+        const item = await prisma.siteContent.create({
+            data: { ...r.fields, type, slug, order: (last?.order ?? -1) + 1, createdBy: req.user?.username ?? null },
+        });
+        res.status(201).json(item);
+    } catch (e) { fail(res, e, 'เพิ่มเนื้อหาไม่สำเร็จ'); }
+};
+
+export const updateContent = async (req: AuthRequest, res: Response) => {
+    try {
+        const id = String(req.params.id);
+        const old = await prisma.siteContent.findUnique({ where: { id } });
+        if (!old) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+        const r = contentFields(old.type, req.body);
+        if ('error' in r) return res.status(400).json({ error: r.error });
+        let slug = old.slug;
+        const given = str(req.body.slug);
+        if (given && given !== old.slug) {
+            if (!SLUG_RE.test(given)) return res.status(400).json({ error: 'slug ใช้ได้เฉพาะ a-z, 0-9 และ -' });
+            if (await prisma.siteContent.findUnique({ where: { type_slug: { type: old.type, slug: given } } })) {
+                return res.status(409).json({ error: 'ลิงก์ (slug) นี้ถูกใช้แล้ว' });
+            }
+            slug = given;
+        }
+        const item = await prisma.siteContent.update({ where: { id }, data: { ...r.fields, slug } });
+        const kept = new Set(urlsOf(item));
+        deleteUnreferencedFiles(urlsOf(old).filter(u => !kept.has(u)));
+        res.json(item);
+    } catch (e) { fail(res, e, 'แก้ไขเนื้อหาไม่สำเร็จ'); }
+};
+
+export const reorderContent = async (req: AuthRequest, res: Response) => {
+    try {
+        const ids = Array.isArray(req.body.ids) ? req.body.ids.filter((x: unknown) => typeof x === 'string') : [];
+        await prisma.$transaction(ids.map((id: string, order: number) => prisma.siteContent.update({ where: { id }, data: { order } })));
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'จัดลำดับไม่สำเร็จ'); }
+};
+
+export const deleteContent = async (req: AuthRequest, res: Response) => {
+    try {
+        const old = await prisma.siteContent.delete({ where: { id: String(req.params.id) } });
+        deleteUnreferencedFiles(urlsOf(old));
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ลบรายการไม่สำเร็จ'); }
+};
+
+// ─── Admin: webboard ─────────────────────────────────────────
+export const listThreads = async (req: AuthRequest, res: Response) => {
+    try {
+        const where: any = {};
+        const board = str(req.query.board);
+        const status = str(req.query.status);
+        if (board) where.board = board;
+        if (status) where.status = status;
+        const items = await prisma.siteThread.findMany({
+            where,
+            orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+            include: { _count: { select: { comments: true } } },
+        });
+        const counts = await prisma.siteThread.groupBy({ by: ['board', 'status'], _count: true });
+        res.json({ items, counts: counts.map(c => ({ board: c.board, status: c.status, n: c._count })) });
+    } catch (e) { fail(res, e, 'โหลดกระทู้ไม่สำเร็จ'); }
+};
+
+export const getThread = async (req: AuthRequest, res: Response) => {
+    try {
+        const item = await prisma.siteThread.findUnique({
+            where: { id: String(req.params.id) },
+            include: { comments: { orderBy: { createdAt: 'asc' } } },
+        });
+        if (!item) return res.status(404).json({ error: 'ไม่พบกระทู้นี้' });
+        res.json(item);
+    } catch (e) { fail(res, e, 'โหลดกระทู้ไม่สำเร็จ'); }
+};
+
+function threadFields(body: any) {
+    const board = str(body.board);
+    const status = str(body.status) || 'published';
+    const fields = {
+        title: str(body.title),
+        body: str(body.body),
+        tag: optStr(body.tag),
+        authorName: str(body.authorName),
+        status,
+        isPinned: bool(body.isPinned),
+        answered: bool(body.answered),
+    };
+    if (!fields.title || !fields.body) return { error: 'กรุณากรอกหัวข้อและเนื้อหากระทู้' };
+    if (!(THREAD_STATUSES as readonly string[]).includes(status)) return { error: 'สถานะไม่ถูกต้อง' };
+    return { board, fields };
+}
+
+export const createThread = async (req: AuthRequest, res: Response) => {
+    try {
+        const r = threadFields(req.body);
+        if ('error' in r) return res.status(400).json({ error: r.error });
+        if (!(WEBBOARDS as readonly string[]).includes(r.board)) return res.status(400).json({ error: 'กรุณาเลือกกระดาน' });
+        const authorName = r.fields.authorName || 'ทีมงานฟิตยะตุลฮัก';
+        res.status(201).json(await prisma.siteThread.create({ data: { ...r.fields, authorName, board: r.board } }));
+    } catch (e) { fail(res, e, 'ตั้งกระทู้ไม่สำเร็จ'); }
+};
+
+export const updateThread = async (req: AuthRequest, res: Response) => {
+    try {
+        const id = String(req.params.id);
+        const old = await prisma.siteThread.findUnique({ where: { id } });
+        if (!old) return res.status(404).json({ error: 'ไม่พบกระทู้นี้' });
+        // Quick actions send only some fields; fill the rest from the stored thread.
+        const r = threadFields({ ...old, ...req.body });
+        if ('error' in r) return res.status(400).json({ error: r.error });
+        const authorName = r.fields.authorName || old.authorName;
+        res.json(await prisma.siteThread.update({ where: { id }, data: { ...r.fields, authorName } }));
+    } catch (e) { fail(res, e, 'แก้ไขกระทู้ไม่สำเร็จ'); }
+};
+
+export const deleteThread = async (req: AuthRequest, res: Response) => {
+    try {
+        await prisma.siteThread.delete({ where: { id: String(req.params.id) } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ลบกระทู้ไม่สำเร็จ'); }
+};
+
+export const createComment = async (req: AuthRequest, res: Response) => {
+    try {
+        const threadId = String(req.params.id);
+        const thread = await prisma.siteThread.findUnique({ where: { id: threadId } });
+        if (!thread) return res.status(404).json({ error: 'ไม่พบกระทู้นี้' });
+        const body = str(req.body.body);
+        if (!body) return res.status(400).json({ error: 'กรุณาพิมพ์ข้อความตอบกลับ' });
+        const comment = await prisma.siteComment.create({
+            data: { threadId, body, isStaff: true, authorName: str(req.body.authorName) || (thread.board === 'youth-care' ? 'ทีม Youth Care' : 'ทีมงานฟิตยะตุลฮัก') },
+        });
+        if (!thread.answered) await prisma.siteThread.update({ where: { id: threadId }, data: { answered: true } });
+        res.status(201).json(comment);
+    } catch (e) { fail(res, e, 'ตอบกลับไม่สำเร็จ'); }
+};
+
+export const updateComment = async (req: AuthRequest, res: Response) => {
+    try {
+        const id = String(req.params.id);
+        const data: any = {};
+        if ('isHidden' in req.body) data.isHidden = bool(req.body.isHidden);
+        if ('body' in req.body) {
+            data.body = str(req.body.body);
+            if (!data.body) return res.status(400).json({ error: 'ข้อความว่างไม่ได้' });
+        }
+        res.json(await prisma.siteComment.update({ where: { id }, data }));
+    } catch (e) { fail(res, e, 'แก้ไขความคิดเห็นไม่สำเร็จ'); }
+};
+
+export const deleteComment = async (req: AuthRequest, res: Response) => {
+    try {
+        await prisma.siteComment.delete({ where: { id: String(req.params.id) } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ลบความคิดเห็นไม่สำเร็จ'); }
+};
+
+// ═══ PUBLIC (no login) ═══════════════════════════════════════
+const publicContentSelect = {
+    id: true, type: true, slug: true, category: true, title: true, coverUrl: true, fileUrl: true, data: true, date: true, updatedAt: true,
+} as const;
+
+export const publicContentList = async (req: Request, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        if (!CONTENT_TYPES[type]) return res.status(404).json({ error: 'ไม่พบหมวดนี้' });
+        const where: any = { type, isPublished: true };
+        const category = str(req.query.category);
+        if (category) where.category = category;
+        res.json(await prisma.siteContent.findMany({ where, orderBy: contentOrder, select: publicContentSelect }));
+    } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
+};
+
+export const publicContentDetail = async (req: Request, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        const item = await prisma.siteContent.findFirst({
+            where: { type, slug: String(req.params.slug), isPublished: true },
+            select: publicContentSelect,
+        });
+        if (!item) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+        const related = await prisma.siteContent.findMany({
+            where: { type, isPublished: true, category: item.category, id: { not: item.id } },
+            orderBy: contentOrder, take: 3, select: publicContentSelect,
+        });
+        res.json({ ...item, related });
+    } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
+};
+
+const publicThreadSelect = {
+    id: true, board: true, title: true, body: true, tag: true, authorName: true, isPinned: true, answered: true,
+    views: true, likes: true, createdAt: true,
+} as const;
+
+export const publicThreads = async (req: Request, res: Response) => {
+    try {
+        const board = String(req.params.board);
+        if (!(WEBBOARDS as readonly string[]).includes(board)) return res.status(404).json({ error: 'ไม่พบกระดานนี้' });
+        const items = await prisma.siteThread.findMany({
+            where: { board, status: 'published' },
+            orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+            take: 300,
+            select: { ...publicThreadSelect, _count: { select: { comments: { where: { isHidden: false } } } } },
+        });
+        res.json(items.map(({ _count, ...t }) => ({ ...t, commentCount: _count.comments })));
+    } catch (e) { fail(res, e, 'โหลดกระทู้ไม่สำเร็จ'); }
+};
+
+export const publicThreadDetail = async (req: Request, res: Response) => {
+    try {
+        const item = await prisma.siteThread.findFirst({
+            where: { id: String(req.params.id), board: String(req.params.board), status: 'published' },
+            select: {
+                ...publicThreadSelect,
+                comments: {
+                    where: { isHidden: false }, orderBy: { createdAt: 'asc' },
+                    select: { id: true, authorName: true, isStaff: true, body: true, likes: true, createdAt: true },
+                },
+            },
+        });
+        if (!item) return res.status(404).json({ error: 'ไม่พบกระทู้นี้' });
+        res.json(item);
+    } catch (e) { fail(res, e, 'โหลดกระทู้ไม่สำเร็จ'); }
+};

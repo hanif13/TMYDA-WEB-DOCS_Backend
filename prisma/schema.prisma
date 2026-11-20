@@ -347,3 +347,60 @@ model SiteSetting {
   value     Json
   updatedAt DateTime @updatedAt
 }
+
+// เนื้อหาแบบรายการของเว็บไซต์หลัก (ศูนย์เนื้อหาวิชาการ, คณะกรรมการ, พันธมิตร ...)
+// type: article | course | camp | book | video | qa | recommended | committee | partner
+// ฟิลด์เฉพาะของแต่ละประเภทเก็บใน data (ตรวจรูปแบบที่ site-content.controller)
+model SiteContent {
+  id          String    @id @default(uuid())
+  type        String
+  slug        String
+  category    String? // หมวดย่อย เช่น academic, หน่วยงานของกรรมการ, หมวด Q&A
+  title       String
+  coverUrl    String?
+  fileUrl     String? // ไฟล์แนบ (PDF ฉบับเต็ม / หนังสือ)
+  data        Json      @default("{}")
+  date        DateTime?
+  order       Int       @default(0)
+  isPublished Boolean   @default(true)
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([type, slug])
+  @@index([type, isPublished])
+}
+
+// เว็บบอร์ด: กระทู้ (board: youth-care | general)
+model SiteThread {
+  id         String        @id @default(uuid())
+  board      String
+  title      String
+  body       String
+  tag        String?
+  authorName String
+  status     String        @default("published") // pending | published | hidden
+  isPinned   Boolean       @default(false)
+  answered   Boolean       @default(false)
+  views      Int           @default(0)
+  likes      Int           @default(0)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  comments   SiteComment[]
+
+  @@index([board, status, createdAt])
+}
+
+model SiteComment {
+  id         String     @id @default(uuid())
+  threadId   String
+  thread     SiteThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorName String
+  isStaff    Boolean    @default(false)
+  body       String
+  likes      Int        @default(0)
+  isHidden   Boolean    @default(false)
+  createdAt  DateTime   @default(now())
+
+  @@index([threadId, createdAt])
+}

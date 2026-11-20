@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import * as site from '../controllers/site.controller';
+import * as content from '../controllers/site-content.controller';
 
 // ─── Admin: /api/site/* (จัดการเว็บไซต์หลัก) ────────────────
 export const siteAdminRoutes = Router();
@@ -30,6 +31,21 @@ siteAdminRoutes.delete('/banners/:id', ...edit, site.deleteBanner);
 
 siteAdminRoutes.post('/upload-pdf', ...edit, pdfUpload.single('file'), site.uploadPdf);
 
+siteAdminRoutes.get('/content', ...view, content.listContent);
+siteAdminRoutes.post('/content', ...edit, content.createContent);
+siteAdminRoutes.put('/content/reorder', ...edit, content.reorderContent);
+siteAdminRoutes.put('/content/:id', ...edit, content.updateContent);
+siteAdminRoutes.delete('/content/:id', ...edit, content.deleteContent);
+
+siteAdminRoutes.get('/threads', ...view, content.listThreads);
+siteAdminRoutes.post('/threads', ...edit, content.createThread);
+siteAdminRoutes.get('/threads/:id', ...view, content.getThread);
+siteAdminRoutes.put('/threads/:id', ...edit, content.updateThread);
+siteAdminRoutes.delete('/threads/:id', ...edit, content.deleteThread);
+siteAdminRoutes.post('/threads/:id/comments', ...edit, content.createComment);
+siteAdminRoutes.put('/comments/:id', ...edit, content.updateComment);
+siteAdminRoutes.delete('/comments/:id', ...edit, content.deleteComment);
+
 // ─── Public: /api/public/* (no login; read-only, published content only) ───
 export const sitePublicRoutes = Router();
 sitePublicRoutes.use((_req, res, next) => {
@@ -42,3 +58,7 @@ sitePublicRoutes.get('/news', site.publicNewsList);
 sitePublicRoutes.get('/news/:slug', site.publicNewsDetail);
 sitePublicRoutes.get('/announcements', site.publicAnnouncements);
 sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
+sitePublicRoutes.get('/content/:type', content.publicContentList);
+sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
+sitePublicRoutes.get('/webboard/:board', content.publicThreads);
+sitePublicRoutes.get('/webboard/:board/:id', content.publicThreadDetail);

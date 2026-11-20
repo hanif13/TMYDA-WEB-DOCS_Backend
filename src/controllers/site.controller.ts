@@ -6,7 +6,8 @@ import path from 'path';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { uploadFile } from '../lib/file-storage';
-import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
+import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
+import { clean, SETTING_DEFAULTS, SETTING_SHAPES } from '../lib/site-schema';
 
 // ─── Helpers ─────────────────────────────────────────────────
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -36,22 +37,10 @@ const fail = (res: Response, err: unknown, msg: string) => {
     return res.status(500).json({ error: msg });
 };
 
-// ─── Settings (หน้าแรก / ติดต่อ) ─────────────────────────────
-export const SETTING_DEFAULTS: Record<string, any> = {
-    home: {
-        heroBadge: 'ศูนย์กลางสื่อสาร • แหล่งรวมข้อมูล • ชุมชนออนไลน์',
-        heroTitle: 'กลุ่มฟิตยะตุลฮัก\nสมาคมพัฒนาเยาวชนมุสลิมไทย',
-        heroSubtitle: '',
-        highlight: { enabled: false, text: '', href: '' },
-    },
-    contact: {
-        address: '', phone: '', email: '',
-        facebook: '', youtube: '', tiktok: '', instagram: '', line: '',
-    },
-};
+// ─── Settings (หน้าแรก / ติดต่อ / เกี่ยวกับ / บริจาค / เว็บบอร์ด / นโยบาย) ───
 const SETTING_KEYS = Object.keys(SETTING_DEFAULTS);
 
-async function readSettings() {
+export async function readSettings() {
     const rows = await prisma.siteSetting.findMany({ where: { key: { in: SETTING_KEYS } } });
     const out: Record<string, any> = {};
     for (const key of SETTING_KEYS) {
@@ -71,19 +60,14 @@ export const updateSetting = async (req: AuthRequest, res: Response) => {
         if (!SETTING_KEYS.includes(key)) return res.status(400).json({ error: 'ไม่รู้จักหมวดค่าตั้งนี้' });
         const body = req.body;
         if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' });
-        // Keep only known fields
-        const allowed = SETTING_DEFAULTS[key];
-        const value: Record<string, any> = {};
-        for (const field of Object.keys(allowed)) {
-            if (!(field in body)) continue;
-            if (field === 'highlight') {
-                const h = body.highlight || {};
-                value.highlight = { enabled: bool(h.enabled), text: str(h.text), href: str(h.href) };
-            } else {
-                value[field] = str(body[field]);
-            }
-        }
+        // Merge onto what is stored, then keep only known fields with the right types
+        const old = await prisma.siteSetting.findUnique({ where: { key } });
+        const value = clean(SETTING_SHAPES[key], { ...SETTING_DEFAULTS[key], ...((old?.value as object) || {}), ...body });
         await prisma.siteSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        if (old) {
+            const kept = new Set(collectStorageUrls(value));
+            deleteUnreferencedFiles(collectStorageUrls(old.value).filter(u => !kept.has(u)));
+        }
         res.json((await readSettings())[key]);
     } catch (e) { fail(res, e, 'บันทึกค่าตั้งเว็บไซต์ไม่สำเร็จ'); }
 };
@@ -257,7 +241,8 @@ export const uploadPdf = async (req: AuthRequest, res: Response) => {
         if (!file) return res.status(400).json({ error: 'ไม่พบไฟล์' });
         const isPdf = file.mimetype === 'application/pdf' && path.extname(file.originalname).toLowerCase() === '.pdf';
         if (!isPdf) return res.status(400).json({ error: 'รองรับเฉพาะไฟล์ PDF' });
-        const name = `ann-${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`;
+        const prefix = str(req.query.kind) === 'doc' ? 'doc' : 'ann';
+        const name = `${prefix}-${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`;
         res.json({ url: await uploadFile(`website/${name}`, file.buffer, 'application/pdf') });
     } catch (e) { fail(res, e, 'อัปโหลด PDF ไม่สำเร็จ'); }
 };
