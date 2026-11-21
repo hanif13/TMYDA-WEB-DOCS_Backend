@@ -159,26 +159,26 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
         label: 'หลักสูตร',
         data: {
             level: 's', duration: 's', audience: 's', summary: 's', seats: 's', tone: 's', applyUrl: 's',
-            modules: 'S', instructors: 'S', documents: [{ name: 's', access: 's', url: 's' }],
+            modules: 'S', instructors: 'S', documents: [{ name: 's', access: 's', url: 's' }], tags: 'S',
         },
     },
     camp: {
         label: 'ค่ายและกิจกรรม',
         data: {
             status: 's', dateText: 's', location: 's', participants: 's', summary: 's', applyBy: 's', applyUrl: 's', tone: 's',
-            objectives: 'S', images: 'S', schedule: [{ day: 's', items: 'S' }],
+            objectives: 'S', images: 'S', schedule: [{ day: 's', items: 'S' }], tags: 'S',
         },
     },
     book: {
         label: 'หนังสือแนะนำ',
-        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's', categories: 'S' },
+        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's', categories: 'S', tags: 'S' },
     },
     video: {
         label: 'วิดีโอแนะนำ',
-        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's', categories: 'S' },
+        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's', categories: 'S', tags: 'S' },
     },
-    qa: { label: 'Youth Care Q&A', data: { answer: 's', categories: 'S' } },
-    recommended: { label: 'รายการแนะนำ', data: { kind: 's', source: 's', description: 's', url: 's', categories: 'S' } },
+    qa: { label: 'Youth Care Q&A', data: { answer: 's', categories: 'S', tags: 'S' } },
+    recommended: { label: 'รายการแนะนำ', data: { kind: 's', source: 's', description: 's', url: 's', categories: 'S', tags: 'S' } },
     committee: { label: 'คณะกรรมการ', data: { position: 's', tone: 's' } },
     partner: { label: 'เครือข่ายพันธมิตร', data: { description: 's', url: 's', categories: 'S' } },
 };
