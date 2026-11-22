@@ -317,11 +317,18 @@ model Member {
   // 7. รูปโปรไฟล์
   photoUrl String? // รูปภาพ (ไม่บังคับ)
 
+  // 8. ค่าบำรุงสมาชิก (ข้อบังคับ ข้อ 2: นักเรียน/นักศึกษา ขั้นต่ำ 30 บาท/เดือน, วัยทำงาน ขั้นต่ำ 100 บาท/เดือน)
+  memberType String? // student | working
+  monthlyFee Int? // จำนงจ่ายค่าบำรุง (บาท/เดือน)
+
   // ระบบ
   status    String   @default("รอตรวจสอบ") // สถานะการอนุมัติ
   note      String? // หมายเหตุจาก Admin
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  account  SiteMember? // บัญชีเข้าเว็บ 1 (ถ้ามี)
+  payments MemberPayment[]
 
   @@index([status])
   @@index([createdAt])
@@ -473,11 +480,31 @@ model SiteMember {
   lockedUntil     DateTime?
   lastLoginAt     DateTime?
   emailOptOut     Boolean           @default(false) // ไม่รับอีเมลข่าวสาร (อีเมลระบบ เช่น รีเซ็ตรหัสผ่าน ยังส่งได้)
+  memberId           String?        @unique // ข้อมูลสมาชิกในทะเบียน (เว็บ 2 → ข้อมูลสมาชิก)
+  member             Member?        @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  mustChangePassword Boolean        @default(false) // บัญชีที่ทีมสมาชิกสร้างให้ (รหัสเริ่มต้น) ต้องตั้งรหัสใหม่
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   tokens          SiteMemberToken[]
 
   @@index([status, createdAt])
+}
+
+// ประวัติการจ่ายค่าบำรุงสมาชิก (บันทึกโดยกลุ่มงานสมาชิกในเว็บ 2)
+model MemberPayment {
+  id          String    @id @default(uuid())
+  memberId    String
+  member      Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  amount      Int // บาท
+  months      Int       @default(1) // จำนวนเดือนที่ครอบคลุม
+  periodStart DateTime? // เดือนแรกที่จ่าย (วันที่ 1 ของเดือน)
+  paidAt      DateTime // วันที่รับเงิน
+  method      String? // โอน / เงินสด / อื่น ๆ
+  note        String?
+  recordedBy  String?
+  createdAt   DateTime  @default(now())
+
+  @@index([memberId, paidAt])
 }
 
 // ลิงก์ยืนยันอีเมล / ตั้งรหัสผ่านใหม่ (เก็บเฉพาะค่า hash)

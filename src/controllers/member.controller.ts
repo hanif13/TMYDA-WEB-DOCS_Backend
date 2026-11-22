@@ -3,6 +3,12 @@ import { prisma } from '../lib/prisma';
 import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import path from 'path';
+import bcrypt from 'bcryptjs';
+import { mail } from '../lib/site-mail';
+import { readSettings } from './site.controller';
+import { validateFee } from '../lib/member-application';
+
+const accountSelect = { select: { id: true, email: true, status: true, lastLoginAt: true, mustChangePassword: true, emailVerifiedAt: true } };
 
 // ─── PUBLIC: Register a new member (No Auth Required) ─────────
 export const registerMember = async (req: Request, res: Response) => {
@@ -156,7 +162,8 @@ export const getMembers = async (req: Request, res: Response) => {
                 where,
                 orderBy: { createdAt: 'desc' },
                 skip,
-                take: limitNum
+                take: limitNum,
+                include: { account: accountSelect, payments: { select: { amount: true, paidAt: true }, orderBy: { paidAt: 'desc' }, take: 1 } },
             }),
             prisma.member.count({ where })
         ]);
@@ -204,7 +211,8 @@ export const getMemberById = async (req: Request, res: Response) => {
         const { id } = req.params;
 
         const member = await prisma.member.findUnique({
-            where: { id: id as string }
+            where: { id: id as string },
+            include: { account: accountSelect, payments: { orderBy: { paidAt: 'desc' } } },
         });
 
         if (!member) {
@@ -229,6 +237,8 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
             return res.status(400).json({ error: 'สถานะไม่ถูกต้อง' });
         }
 
+        const before = await prisma.member.findUnique({ where: { id: id as string }, include: { account: true } });
+        if (!before) return res.status(404).json({ error: 'ไม่พบข้อมูลสมาชิก' });
         const member = await prisma.member.update({
             where: { id: id as string },
             data: {
@@ -236,6 +246,21 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
                 ...(note !== undefined && { note })
             }
         });
+
+        // The web 1 login follows the register decision (only once the email is verified).
+        const acc = before.account;
+        if (acc && acc.status !== 'unverified' && before.status !== status) {
+            const who = (req as any).user?.name || (req as any).user?.username || null;
+            if (status === 'อนุมัติ' && acc.status !== 'approved' && acc.status !== 'suspended') {
+                const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'approved', reviewedAt: new Date(), reviewedBy: who, reviewNote: null } });
+                await mail.approved(m, ((await readSettings()).membership as any)?.approvedMessage ?? '');
+            } else if (status === 'ไม่อนุมัติ' && acc.status !== 'rejected') {
+                const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'rejected', reviewedAt: new Date(), reviewedBy: who, reviewNote: note || null } });
+                await mail.rejected(m, note || '');
+            } else if (status === 'รอตรวจสอบ' && acc.status !== 'pending') {
+                await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'pending' } });
+            }
+        }
 
         return res.json(member);
     } catch (error) {
@@ -248,6 +273,7 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
 export const deleteMember = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
+        await prisma.siteMember.deleteMany({ where: { memberId: id as string } }); // the web 1 login goes with the record
         const deleted = await prisma.member.delete({ where: { id: id as string } });
         await deleteUnreferencedFiles([deleted.photoUrl]);
         return res.status(204).send();
@@ -255,4 +281,77 @@ export const deleteMember = async (req: Request, res: Response) => {
         console.error('Error deleting member:', error);
         return res.status(500).json({ error: 'เกิดข้อผิดพลาดในการลบข้อมูลสมาชิก' });
     }
+};
+
+// ─── Fees, payments and the web 1 login (กลุ่มงานสมาชิก) ─────────
+const who = (req: Request) => (req as any).user?.name || (req as any).user?.username || null;
+
+/** PUT /api/members/:id/fee  { memberType, monthlyFee } */
+export const updateMemberFee = async (req: Request, res: Response) => {
+    try {
+        const f = validateFee(req.body.memberType, req.body.monthlyFee);
+        if ('error' in f) return res.status(400).json({ error: f.error });
+        res.json(await prisma.member.update({ where: { id: String(req.params.id) }, data: f }));
+    } catch (e) { console.error(e); res.status(500).json({ error: 'บันทึกค่าบำรุงไม่สำเร็จ' }); }
+};
+
+/** POST /api/members/:id/payments  { amount, months, periodStart (YYYY-MM), paidAt (YYYY-MM-DD), method, note } */
+export const addMemberPayment = async (req: Request, res: Response) => {
+    try {
+        const amount = parseInt(String(req.body.amount), 10);
+        const months = parseInt(String(req.body.months ?? 1), 10);
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return res.status(400).json({ error: 'จำนวนเงินไม่ถูกต้อง' });
+        if (!Number.isFinite(months) || months < 1 || months > 120) return res.status(400).json({ error: 'จำนวนเดือนไม่ถูกต้อง' });
+        const paid = String(req.body.paidAt || '');
+        const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(paid) ? new Date(`${paid}T12:00:00+07:00`) : new Date();
+        const period = String(req.body.periodStart || '');
+        const periodStart = /^\d{4}-\d{2}$/.test(period) ? new Date(`${period}-01T00:00:00+07:00`) : null;
+        const member = await prisma.member.findUnique({ where: { id: String(req.params.id) } });
+        if (!member) return res.status(404).json({ error: 'ไม่พบข้อมูลสมาชิก' });
+        const p = await prisma.memberPayment.create({
+            data: {
+                memberId: member.id, amount, months, paidAt, periodStart,
+                method: String(req.body.method || '').trim().slice(0, 40) || null,
+                note: String(req.body.note || '').trim().slice(0, 300) || null,
+                recordedBy: who(req),
+            },
+        });
+        res.status(201).json(p);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'บันทึกการชำระไม่สำเร็จ' }); }
+};
+
+export const deleteMemberPayment = async (req: Request, res: Response) => {
+    try {
+        const r = await prisma.memberPayment.deleteMany({ where: { id: String(req.params.paymentId), memberId: String(req.params.id) } });
+        if (!r.count) return res.status(404).json({ error: 'ไม่พบรายการ' });
+        res.status(204).send();
+    } catch (e) { console.error(e); res.status(500).json({ error: 'ลบรายการไม่สำเร็จ' }); }
+};
+
+/**
+ * POST /api/members/:id/account — create the web 1 login for an approved register record.
+ * Login = the record's email, first password = its phone number (digits); the member must set a new one.
+ */
+export const createMemberAccount = async (req: Request, res: Response) => {
+    try {
+        const member = await prisma.member.findUnique({ where: { id: String(req.params.id) }, include: { account: true } });
+        if (!member) return res.status(404).json({ error: 'ไม่พบข้อมูลสมาชิก' });
+        if (member.account) return res.status(409).json({ error: 'สมาชิกคนนี้มีบัญชีเว็บไซต์แล้ว' });
+        if (member.status !== 'อนุมัติ') return res.status(400).json({ error: 'สร้างบัญชีได้เฉพาะสมาชิกที่อนุมัติแล้ว' });
+        const email = (member.email || '').trim().toLowerCase();
+        const phone = (member.phoneNumber || '').replace(/\D/g, '');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return res.status(400).json({ error: 'ข้อมูลสมาชิกไม่มีอีเมลที่ใช้ได้' });
+        if (phone.length < 9) return res.status(400).json({ error: 'ข้อมูลสมาชิกไม่มีเบอร์โทรที่ใช้เป็นรหัสผ่านเริ่มต้นได้' });
+        if (await prisma.siteMember.findUnique({ where: { email } })) return res.status(409).json({ error: 'อีเมลนี้มีบัญชีเว็บไซต์อยู่แล้ว' });
+        const now = new Date();
+        const acc = await prisma.siteMember.create({
+            data: {
+                email, passwordHash: await bcrypt.hash(phone, 10), name: member.fullName, phone, province: member.workProvince, birthdate: member.birthDate,
+                status: 'approved', emailVerifiedAt: now, submittedAt: member.createdAt, reviewedAt: now, reviewedBy: who(req),
+                memberId: member.id, mustChangePassword: true, accepted: ['ข้อบังคับองค์กร'],
+            },
+            select: accountSelect.select,
+        });
+        res.status(201).json(acc);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'สร้างบัญชีไม่สำเร็จ' }); }
 };

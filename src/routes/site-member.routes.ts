@@ -27,6 +27,7 @@ memberRoutes.post('/reset-password', limiter(10), m.resetPassword);
 memberRoutes.post('/unsubscribe', limiter(20), mailing.unsubscribe);
 memberRoutes.get('/me', memberAuth as any, m.me);
 memberRoutes.put('/me', memberAuth as any, m.updateMe);
+memberRoutes.put('/me/fee', memberAuth as any, m.updateMyFee);
 memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
 memberRoutes.post('/me/resubmit', memberAuth as any, m.resubmit);
 memberRoutes.get('/me/activity', memberAuth as any, m.myActivity);

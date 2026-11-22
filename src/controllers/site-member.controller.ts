@@ -9,6 +9,7 @@ import { prisma } from '../lib/prisma';
 import { readSettings } from './site.controller';
 import { anonymousName, consumeToken, issueToken, MemberRequest, signMemberToken } from '../lib/member-auth';
 import { mail } from '../lib/site-mail';
+import { membershipView, validateFee, validateMemberForm } from '../lib/member-application';
 
 const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -37,49 +38,25 @@ function ageOn(birth: Date, now = new Date()) {
 }
 
 /**
- * Check the application details against the current membership conditions.
- * Used for new applications and re-submissions after a rejection.
+ * The membership application (ใบสมัครสมาชิกฉบับเต็ม + ค่าบำรุง) against the current conditions.
+ * Returns the register record (Member) and the login account fields (SiteMember).
  */
-function validateApplication(body: any, rules: Membership): { error: string } | { data: any } {
-    const name = str(body.name, 120);
-    const phone = str(body.phone, 30);
-    const province = str(body.province, 80);
-    const birthRaw = str(body.birthdate, 10);
-    const guardianName = str(body.guardianName, 120);
-    const guardianPhone = str(body.guardianPhone, 30);
-    if (!name) return { error: 'กรุณากรอกชื่อ-นามสกุล' };
-    if (rules.requirePhone && !phone) return { error: 'กรุณากรอกเบอร์โทรศัพท์' };
-    if (phone && !/^[0-9+\-\s]{8,20}$/.test(phone)) return { error: 'รูปแบบเบอร์โทรศัพท์ไม่ถูกต้อง' };
-    if (rules.requireProvince && !province) return { error: 'กรุณาเลือกจังหวัด' };
-
-    const needBirth = !!rules.minAge || !!rules.guardianUnderAge;
-    const birthdate = /^\d{4}-\d{2}-\d{2}$/.test(birthRaw) ? new Date(`${birthRaw}T00:00:00Z`) : null;
-    if (needBirth && !birthdate) return { error: 'กรุณากรอกวันเกิด' };
-    if (birthdate) {
-        const age = ageOn(birthdate);
-        if (age < 0 || age > 120) return { error: 'วันเกิดไม่ถูกต้อง' };
-        if (rules.minAge && age < rules.minAge) return { error: `ผู้สมัครต้องมีอายุอย่างน้อย ${rules.minAge} ปี` };
-        if (rules.guardianUnderAge && age < rules.guardianUnderAge && (!guardianName || !guardianPhone)) {
-            return { error: `ผู้สมัครอายุต่ำกว่า ${rules.guardianUnderAge} ปี กรุณากรอกชื่อและเบอร์โทรของผู้ปกครอง` };
-        }
-    }
-
+function validateApplication(body: any, rules: Membership, email: string): { error: string } | { member: any; account: any } {
+    const r = validateMemberForm(body, email);
+    if ('error' in r) return r;
+    const m = r.data;
+    if (rules.minAge && (m.age ?? 0) < rules.minAge) return { error: `ผู้สมัครต้องมีอายุอย่างน้อย ${rules.minAge} ปี` };
+    if (body.rulesAccepted !== true) return { error: 'กรุณาอ่านและยอมรับข้อบังคับองค์กร' };
     const accepted: unknown[] = Array.isArray(body.accepted) ? body.accepted : [];
     if (rules.conditions.some((_, i) => accepted[i] !== true)) return { error: 'กรุณายอมรับเงื่อนไขการเป็นสมาชิกให้ครบทุกข้อ' };
-
-    const raw: unknown[] = Array.isArray(body.answers) ? body.answers : [];
-    const answers = rules.questions.map((q, i) => ({ question: q.label, answer: str(raw[i], 2000) }));
-    const missing = rules.questions.find((q, i) => q.required && !answers[i].answer);
-    if (missing) return { error: `กรุณาตอบคำถาม: ${missing.label}` };
-
     return {
-        data: {
-            name, phone: phone || null, province: province || null, birthdate,
-            guardianName: guardianName || null, guardianPhone: guardianPhone || null,
-            answers, accepted: rules.conditions,
-        },
+        member: m,
+        account: { name: m.fullName, phone: m.phoneNumber, province: m.workProvince, birthdate: m.birthDate, accepted: ['ข้อบังคับองค์กร', ...rules.conditions] },
     };
 }
+
+/** The register record + payments for a signed-in account. */
+const withMember = (id: string) => prisma.siteMember.findUnique({ where: { id }, include: { member: { include: { payments: { orderBy: { paidAt: 'desc' } } } } } });
 
 export function publicMember(m: any) {
     return {
@@ -88,6 +65,8 @@ export function publicMember(m: any) {
         answers: m.answers, status: m.status, createdAt: m.createdAt, submittedAt: m.submittedAt, reviewedAt: m.reviewedAt,
         reviewNote: m.status === 'rejected' || m.status === 'suspended' ? m.reviewNote : null,
         emailOptOut: !!m.emailOptOut,
+        mustChangePassword: !!m.mustChangePassword,
+        membership: membershipView(m.member),
     };
 }
 
@@ -102,7 +81,7 @@ export const register = async (req: Request, res: Response) => {
         if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'รหัสผ่านต้องมี 8–128 ตัวอักษร' });
         if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return res.status(400).json({ error: 'รหัสผ่านต้องมีทั้งตัวอักษรและตัวเลข' });
 
-        const r = validateApplication(req.body, await membership());
+        const r = validateApplication(req.body, await membership(), email);
         if ('error' in r) return res.status(400).json({ error: r.error });
 
         const existing = await prisma.siteMember.findUnique({ where: { email } });
@@ -113,9 +92,17 @@ export const register = async (req: Request, res: Response) => {
             return res.status(201).json(generic);
         }
         const passwordHash = await bcrypt.hash(password, 10);
-        const m = existing
-            ? await prisma.siteMember.update({ where: { id: existing.id }, data: { ...r.data, passwordHash } })
-            : await prisma.siteMember.create({ data: { ...r.data, email, passwordHash } });
+        // One register record (ทะเบียนสมาชิก, เว็บ 2) per account; re-registering before verifying updates both.
+        const m = await prisma.$transaction(async tx => {
+            if (existing) {
+                const memberId = existing.memberId
+                    ? (await tx.member.update({ where: { id: existing.memberId }, data: { ...r.member, status: 'รอตรวจสอบ' } })).id
+                    : (await tx.member.create({ data: { ...r.member, status: 'รอตรวจสอบ' } })).id;
+                return tx.siteMember.update({ where: { id: existing.id }, data: { ...r.account, passwordHash, memberId } });
+            }
+            const member = await tx.member.create({ data: { ...r.member, status: 'รอตรวจสอบ' } });
+            return tx.siteMember.create({ data: { ...r.account, email, passwordHash, memberId: member.id } });
+        });
         await mail.verify(m, await issueToken(m.id, 'verify', VERIFY_MINUTES));
         res.status(201).json(generic);
     } catch (e) { fail(res, e, 'สมัครสมาชิกไม่สำเร็จ กรุณาลองใหม่'); }
@@ -144,6 +131,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
             where: { id },
             data: { status, emailVerifiedAt: now, submittedAt: now, ...(rules.autoApprove ? { reviewedAt: now, reviewedBy: 'อนุมัติอัตโนมัติ' } : {}) },
         });
+        if (rules.autoApprove && updated.memberId) await prisma.member.update({ where: { id: updated.memberId }, data: { status: 'อนุมัติ' } });
         if (rules.autoApprove) await mail.approved(updated, rules.approvedMessage);
         else await mail.received(updated);
         res.json({ status });
@@ -176,7 +164,7 @@ export const login = async (req: Request, res: Response) => {
         if (m.status === 'unverified') return res.status(403).json({ code: 'unverified', error: 'กรุณายืนยันอีเมลก่อนเข้าสู่ระบบ' });
         if (m.status === 'suspended') return res.status(403).json({ code: 'suspended', error: `บัญชีนี้ถูกระงับ${m.reviewNote ? `: ${m.reviewNote}` : ''}` });
         const updated = await prisma.siteMember.update({ where: { id: m.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-        res.json({ token: signMemberToken(updated), member: publicMember(updated) });
+        res.json({ token: signMemberToken(updated), member: publicMember(await withMember(updated.id)) });
     } catch (e) { fail(res, e, 'เข้าสู่ระบบไม่สำเร็จ'); }
 };
 
@@ -199,14 +187,28 @@ export const resetPassword = async (req: Request, res: Response) => {
         if (!id) return res.status(400).json({ error: 'ลิงก์ตั้งรหัสผ่านไม่ถูกต้องหรือหมดอายุแล้ว กรุณาขอลิงก์ใหม่' });
         await prisma.siteMember.update({
             where: { id },
-            data: { passwordHash: await bcrypt.hash(password, 10), tokenVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null },
+            data: { passwordHash: await bcrypt.hash(password, 10), tokenVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null, mustChangePassword: false },
         });
         res.json({ ok: true });
     } catch (e) { fail(res, e, 'ตั้งรหัสผ่านไม่สำเร็จ'); }
 };
 
 // ─── Signed-in member ────────────────────────────────────────
-export const me = async (req: MemberRequest, res: Response) => res.json(publicMember(req.member));
+export const me = async (req: MemberRequest, res: Response) => {
+    try { res.json(publicMember(await withMember(req.member!.id))); } catch (e) { fail(res, e, 'โหลดข้อมูลไม่สำเร็จ'); }
+};
+
+/** สมาชิกปรับจำนงค่าบำรุงรายเดือนเอง (ไม่ต่ำกว่าขั้นต่ำตามข้อบังคับ) */
+export const updateMyFee = async (req: MemberRequest, res: Response) => {
+    try {
+        const memberId = req.member!.memberId;
+        if (!memberId) return res.status(400).json({ error: 'บัญชีนี้ยังไม่เชื่อมกับทะเบียนสมาชิก กรุณาติดต่อกลุ่มงานสมาชิก' });
+        const f = validateFee(req.body.memberType, req.body.monthlyFee);
+        if ('error' in f) return res.status(400).json({ error: f.error });
+        await prisma.member.update({ where: { id: memberId }, data: f });
+        res.json(publicMember(await withMember(req.member!.id)));
+    } catch (e) { fail(res, e, 'บันทึกค่าบำรุงไม่สำเร็จ'); }
+};
 
 export const updateMe = async (req: MemberRequest, res: Response) => {
     try {
@@ -219,7 +221,9 @@ export const updateMe = async (req: MemberRequest, res: Response) => {
             where: { id: req.member!.id },
             data: { name, phone: phone || null, province: province || null, ...(typeof req.body.emailOptOut === 'boolean' ? { emailOptOut: req.body.emailOptOut } : {}) },
         });
-        res.json(publicMember(m));
+        // keep the register record (เว็บ 2) in step with the member's own edits
+        if (m.memberId) await prisma.member.update({ where: { id: m.memberId }, data: { fullName: name, ...(phone ? { phoneNumber: phone.replace(/[\s-]/g, '') } : {}), workProvince: province || null } });
+        res.json(publicMember(await withMember(m.id)));
     } catch (e) { fail(res, e, 'บันทึกข้อมูลไม่สำเร็จ'); }
 };
 
@@ -231,7 +235,7 @@ export const changePassword = async (req: MemberRequest, res: Response) => {
         if (next.length < 8 || next.length > 128 || !/[A-Za-z]/.test(next) || !/\d/.test(next)) {
             return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมี 8 ตัวอักษรขึ้นไป และมีทั้งตัวอักษรและตัวเลข' });
         }
-        const m = await prisma.siteMember.update({ where: { id: req.member!.id }, data: { passwordHash: await bcrypt.hash(next, 10), tokenVersion: { increment: 1 } } });
+        const m = await prisma.siteMember.update({ where: { id: req.member!.id }, data: { passwordHash: await bcrypt.hash(next, 10), tokenVersion: { increment: 1 }, mustChangePassword: false } });
         res.json({ ok: true, token: signMemberToken(m) }); // other devices are signed out
     } catch (e) { fail(res, e, 'เปลี่ยนรหัสผ่านไม่สำเร็จ'); }
 };
@@ -241,16 +245,20 @@ export const resubmit = async (req: MemberRequest, res: Response) => {
     try {
         if (req.member!.status !== 'rejected') return res.status(400).json({ error: 'ยื่นใบสมัครใหม่ได้เฉพาะใบสมัครที่ไม่ผ่านการพิจารณา' });
         const rules = await membership();
-        const r = validateApplication(req.body, rules);
+        const r = validateApplication(req.body, rules, req.member!.email);
         if ('error' in r) return res.status(400).json({ error: r.error });
         const now = new Date();
         const status = rules.autoApprove ? 'approved' : 'pending';
+        const registerStatus = rules.autoApprove ? 'อนุมัติ' : 'รอตรวจสอบ';
+        const memberId = req.member!.memberId
+            ? (await prisma.member.update({ where: { id: req.member!.memberId }, data: { ...r.member, status: registerStatus } })).id
+            : (await prisma.member.create({ data: { ...r.member, status: registerStatus } })).id;
         const m = await prisma.siteMember.update({
             where: { id: req.member!.id },
-            data: { ...r.data, status, submittedAt: now, reviewNote: null, reviewedAt: rules.autoApprove ? now : null, reviewedBy: rules.autoApprove ? 'อนุมัติอัตโนมัติ' : null },
+            data: { ...r.account, memberId, status, submittedAt: now, reviewNote: null, reviewedAt: rules.autoApprove ? now : null, reviewedBy: rules.autoApprove ? 'อนุมัติอัตโนมัติ' : null },
         });
         if (rules.autoApprove) await mail.approved(m, rules.approvedMessage); else await mail.received(m);
-        res.json(publicMember(m));
+        res.json(publicMember(await withMember(m.id)));
     } catch (e) { fail(res, e, 'ส่งใบสมัครไม่สำเร็จ'); }
 };
 

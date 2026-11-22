@@ -64,6 +64,9 @@ async function decide(req: AuthRequest, res: Response, opts: { from: string[]; t
             ...(opts.to === 'suspended' ? { tokenVersion: { increment: 1 } } : {}), // sign out everywhere
         },
     });
+    // keep the register record (เว็บ 2 → ข้อมูลสมาชิก) in step
+    const registerStatus = opts.to === 'approved' ? 'อนุมัติ' : opts.to === 'rejected' ? 'ไม่อนุมัติ' : null;
+    if (updated.memberId && registerStatus) await prisma.member.update({ where: { id: updated.memberId }, data: { status: registerStatus } });
     const emailStatus = await opts.send(updated, reason);
     res.json({ status: updated.status, emailStatus });
 }
