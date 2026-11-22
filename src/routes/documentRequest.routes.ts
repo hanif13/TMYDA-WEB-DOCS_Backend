@@ -11,6 +11,7 @@ router.get('/', authenticateToken as any, getDocumentRequests);
 router.post('/preview', authenticateToken as any, flow.previewDraft);
 router.get('/inbox', authenticateToken as any, flow.approvalInbox);
 router.get('/inbox/count', authenticateToken as any, flow.inboxCount);
+router.get('/inbox/done', authenticateToken as any, flow.myDecisions);
 router.get('/returned/count', authenticateToken as any, flow.returnedCount);
 router.post('/steps/:id/approve', authenticateToken as any, recordInYear(yearOf.step) as any, flow.approveStep);
 router.post('/steps/:id/return', authenticateToken as any, recordInYear(yearOf.step) as any, flow.returnStep);

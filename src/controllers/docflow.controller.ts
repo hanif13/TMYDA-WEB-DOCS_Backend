@@ -68,7 +68,8 @@ export const requestPdf = async (req: AuthRequest, res: Response) => {
     try {
         const r = await loadVisible(req, String(req.params.id));
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
-        if (r.pdfPath && r.resultDocId) return res.redirect(r.pdfPath);
+        // issued: the final PDF (kept on the request even if its registry entry was later removed)
+        if (r.pdfPath && (r.resultDocId || r.issuedAt || r.status === "เสร็จสิ้น")) return res.redirect(r.pdfPath);
         const signerStep = r.steps.find(s => s.role === 'signer');
         const signerUser = signerStep?.assigneeId ? await personInYear(signerStep.assigneeId, r.thaiYear) : null;
         const pdf = await renderRequest(r, { draft: true, signer: signerUser ? { name: signerUser.name, position: signerUser.position } : null });
@@ -154,6 +155,26 @@ export const returnedCount = async (req: AuthRequest, res: Response) => {
     try {
         res.json({ count: await prisma.documentRequest.count({ where: { requestedById: req.user!.userId, status: 'ส่งกลับแก้ไข', thaiYear: req.user!.year } }) });
     } catch (e) { fail(res, e, 'โหลดจำนวนไม่สำเร็จ'); }
+};
+
+/** Steps I signed / approved / sent back in the working year, newest first — with the issued PDF when done. */
+export const myDecisions = async (req: AuthRequest, res: Response) => {
+    try {
+        const steps = await prisma.approvalStep.findMany({
+            where: { actorId: req.user!.userId, status: { in: ['approved', 'returned'] }, request: { thaiYear: req.user!.year } },
+            orderBy: { actedAt: 'desc' },
+            take: 200,
+            include: { request: { select: { id: true, requestType: true, department: true, requestedBy: true, fields: true, status: true, pdfPath: true, resultDoc: { select: { docNo: true, filePath: true } }, _count: { select: { steps: true } } } } },
+        });
+        res.json(steps.map(s => ({
+            id: s.id, step: s.step, totalSteps: s.request._count.steps, role: s.role, status: s.status, note: s.note, actedAt: s.actedAt,
+            request: {
+                id: s.request.id, requestType: s.request.requestType, department: s.request.department, requestedBy: s.request.requestedBy,
+                status: s.request.status, docNo: s.request.resultDoc?.docNo ?? null, filePath: s.request.resultDoc?.filePath ?? s.request.pdfPath ?? null,
+                title: String((s.request.fields as any)?.subject || (s.request.fields as any)?.projectName || s.request.requestType),
+            },
+        })));
+    } catch (e) { fail(res, e, 'โหลดประวัติการพิจารณาไม่สำเร็จ'); }
 };
 
 export const inboxCount = async (req: AuthRequest, res: Response) => {

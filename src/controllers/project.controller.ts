@@ -120,31 +120,7 @@ export const createAnnualPlan = async (req: AuthRequest, res: Response) => {
 
         const result = await prisma.$transaction(async tx => {
             const newPlan = await tx.annualPlan.create({ data: { year: Number(year), thaiYear: newYear, label, totalBudget: 0, totalUsed: 0 } });
-            let departments = 0, people = 0;
-            if (from) {
-                // 1) units
-                const srcDepts = await tx.department.findMany({ where: { thaiYear: from, id: { in: deptIds } } });
-                const nameToNew = new Map<string, string>();
-                for (const d of srcDepts) {
-                    const nd = await tx.department.upsert({
-                        where: { name_thaiYear: { name: d.name, thaiYear: newYear } },
-                        create: { name: d.name, subDepts: d.subDepts, theme: d.theme, order: d.order, thaiYear: newYear, isCommitteeOnly: d.isCommitteeOnly, isHiddenInCommittee: d.isHiddenInCommittee },
-                        update: {},
-                    });
-                    nameToNew.set(d.name, nd.id);
-                    departments++;
-                }
-                // 2) people, with their role / permissions / unit of the source year
-                const srcPeople = await tx.userYear.findMany({ where: { thaiYear: from, userId: { in: userIds } }, include: { department: { select: { name: true } } } });
-                for (const m of srcPeople) {
-                    await tx.userYear.upsert({
-                        where: { userId_thaiYear: { userId: m.userId, thaiYear: newYear } },
-                        create: { userId: m.userId, thaiYear: newYear, role: m.role, permissions: m.permissions, access: 'edit', departmentId: m.department ? nameToNew.get(m.department.name) ?? null : null, subDepartment: m.subDepartment, position: m.position },
-                        update: {},
-                    });
-                    people++;
-                }
-            }
+            const copied = from ? await copyIntoYear(tx, from, newYear, deptIds, userIds) : { departments: 0, people: 0 };
             // Whoever opens the year can work in it
             if (!isSuper(req)) {
                 const mine = await tx.userYear.findUnique({ where: { userId_thaiYear: { userId: req.user!.userId, thaiYear: req.user!.year } } });
@@ -154,8 +130,8 @@ export const createAnnualPlan = async (req: AuthRequest, res: Response) => {
                     update: {},
                 });
             }
-            return { ...newPlan, copied: { departments, people } };
-        });
+            return { ...newPlan, copied };
+        }, { timeout: 60_000, maxWait: 10_000 });
         return res.status(201).json(result);
     } catch (error: any) {
         console.error("Error creating annual plan:", error);
@@ -449,5 +425,55 @@ export const getCopySource = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         console.error('Error loading copy source:', error);
         res.status(500).json({ error: 'โหลดข้อมูลปีต้นทางไม่สำเร็จ' });
+    }
+};
+
+/** Copy chosen units and people (with their role / permissions / unit) from one year into another. */
+async function copyIntoYear(tx: any, from: number, to: number, deptIds: string[], userIds: string[]) {
+    let departments = 0, people = 0;
+    const srcDepts = await tx.department.findMany({ where: { thaiYear: from, id: { in: deptIds } } });
+    const nameToNew = new Map<string, string>();
+    for (const d of srcDepts) {
+        const nd = await tx.department.upsert({
+            where: { name_thaiYear: { name: d.name, thaiYear: to } },
+            create: { name: d.name, subDepts: d.subDepts, theme: d.theme, order: d.order, thaiYear: to, isCommitteeOnly: d.isCommitteeOnly, isHiddenInCommittee: d.isHiddenInCommittee },
+            // a unit created earlier only for the committee page becomes a normal unit
+            update: d.isCommitteeOnly ? {} : { isCommitteeOnly: false, subDepts: d.subDepts, order: d.order, theme: d.theme },
+        });
+        nameToNew.set(d.name, nd.id);
+        departments++;
+    }
+    const srcPeople = await tx.userYear.findMany({ where: { thaiYear: from, userId: { in: userIds } }, include: { department: { select: { name: true } } } });
+    for (const m of srcPeople) {
+        const deptId = m.department ? nameToNew.get(m.department.name) ?? (await tx.department.findFirst({ where: { name: m.department.name, thaiYear: to } }))?.id ?? null : null;
+        await tx.userYear.upsert({
+            where: { userId_thaiYear: { userId: m.userId, thaiYear: to } },
+            create: { userId: m.userId, thaiYear: to, role: m.role, permissions: m.permissions, access: 'edit', departmentId: deptId, subDepartment: m.subDepartment, position: m.position },
+            update: {},
+        });
+        people++;
+    }
+    return { departments, people };
+}
+
+/** POST /api/projects/plans/:id/copy — bring units / people from another year into an existing year. */
+export const copyIntoPlan = async (req: AuthRequest, res: Response) => {
+    try {
+        if (!canManageYears(req)) return res.status(403).json({ error: 'ต้องมีสิทธิ์ตั้งค่าระบบ' });
+        const plan = await prisma.annualPlan.findUnique({ where: { id: String(req.params.id) } });
+        if (!plan) return res.status(404).json({ error: 'ไม่พบปีการทำงาน' });
+        const from = Number(req.body?.copyFromYear);
+        if (!from || from === plan.thaiYear) return res.status(400).json({ error: 'เลือกปีต้นทาง' });
+        if (!isSuper(req)) {
+            const mine = await prisma.userYear.findMany({ where: { userId: req.user!.userId, thaiYear: { in: [from, plan.thaiYear] } } });
+            if (mine.length < 2) return res.status(403).json({ error: 'ต้องมีสิทธิ์ทั้งในปีต้นทางและปีปลายทาง' });
+        }
+        const deptIds: string[] = Array.isArray(req.body.departmentIds) ? req.body.departmentIds.map(String) : [];
+        const userIds: string[] = Array.isArray(req.body.userIds) ? req.body.userIds.map(String) : [];
+        const copied = await prisma.$transaction(tx => copyIntoYear(tx, from, plan.thaiYear, deptIds, userIds), { timeout: 60_000, maxWait: 10_000 });
+        res.json({ ok: true, copied });
+    } catch (error) {
+        console.error('Error copying into year:', error);
+        res.status(500).json({ error: 'คัดลอกข้อมูลเข้าปีไม่สำเร็จ' });
     }
 };
