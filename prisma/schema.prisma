@@ -502,9 +502,16 @@ model MemberPayment {
   method      String? // โอน / เงินสด / อื่น ๆ
   note        String?
   recordedBy  String?
-  createdAt   DateTime  @default(now())
+  // สมาชิกแจ้งชำระเองพร้อมสลิป (เว็บ 1) → pending จนทีมสมาชิกตรวจ; ทีมบันทึกเอง → confirmed
+  status       String    @default("confirmed") // pending | confirmed | rejected
+  slipPath     String? // ไฟล์สลิปใน storage (ส่วนตัว เปิดผ่าน API ของเว็บ 2 เท่านั้น)
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  rejectReason String?
+  createdAt    DateTime  @default(now())
 
   @@index([memberId, paidAt])
+  @@index([status])
 }
 
 // ลิงก์ยืนยันอีเมล / ตั้งรหัสผ่านใหม่ (เก็บเฉพาะค่า hash)

@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import { mail } from '../lib/site-mail';
 import { readSettings } from './site.controller';
 import { validateFee } from '../lib/member-application';
+import { removeFiles, signedDownloadUrl } from '../lib/file-storage';
 
 const accountSelect = { select: { id: true, email: true, status: true, lastLoginAt: true, mustChangePassword: true, emailVerifiedAt: true } };
 
@@ -152,6 +153,7 @@ export const getMembers = async (req: Request, res: Response) => {
         if (status) {
             where.status = status as string;
         }
+        if (req.query.slips === 'pending') where.payments = { some: { status: 'pending' } };
 
         if (province) {
             where.workProvince = province as string;
@@ -163,7 +165,7 @@ export const getMembers = async (req: Request, res: Response) => {
                 orderBy: { createdAt: 'desc' },
                 skip,
                 take: limitNum,
-                include: { account: accountSelect, payments: { select: { amount: true, paidAt: true }, orderBy: { paidAt: 'desc' }, take: 1 } },
+                include: { account: accountSelect, payments: { select: { amount: true, paidAt: true, status: true }, orderBy: { paidAt: 'desc' }, take: 1 }, _count: { select: { payments: { where: { status: 'pending' } } } } },
             }),
             prisma.member.count({ where })
         ]);
@@ -186,11 +188,12 @@ export const getMembers = async (req: Request, res: Response) => {
 // ─── PROTECTED: Get member stats ─────────────────────────────────
 export const getMemberStats = async (req: Request, res: Response) => {
     try {
-        const [total, pending, approved, rejected] = await Promise.all([
+        const [total, pending, approved, rejected, pendingSlips] = await Promise.all([
             prisma.member.count(),
             prisma.member.count({ where: { status: 'รอตรวจสอบ' } }),
             prisma.member.count({ where: { status: 'อนุมัติ' } }),
             prisma.member.count({ where: { status: 'ไม่อนุมัติ' } }),
+            prisma.memberPayment.count({ where: { status: 'pending' } }),
         ]);
 
         return res.json({
@@ -198,6 +201,7 @@ export const getMemberStats = async (req: Request, res: Response) => {
             pending,
             approved,
             rejected,
+            pendingSlips,
         });
     } catch (error) {
         console.error('Error fetching member stats:', error);
@@ -322,8 +326,10 @@ export const addMemberPayment = async (req: Request, res: Response) => {
 
 export const deleteMemberPayment = async (req: Request, res: Response) => {
     try {
-        const r = await prisma.memberPayment.deleteMany({ where: { id: String(req.params.paymentId), memberId: String(req.params.id) } });
-        if (!r.count) return res.status(404).json({ error: 'ไม่พบรายการ' });
+        const p = await prisma.memberPayment.findFirst({ where: { id: String(req.params.paymentId), memberId: String(req.params.id) } });
+        if (!p) return res.status(404).json({ error: 'ไม่พบรายการ' });
+        await prisma.memberPayment.delete({ where: { id: p.id } });
+        if (p.slipPath) await removeFiles([p.slipPath]);
         res.status(204).send();
     } catch (e) { console.error(e); res.status(500).json({ error: 'ลบรายการไม่สำเร็จ' }); }
 };
@@ -354,4 +360,34 @@ export const createMemberAccount = async (req: Request, res: Response) => {
         });
         res.status(201).json(acc);
     } catch (e) { console.error(e); res.status(500).json({ error: 'สร้างบัญชีไม่สำเร็จ' }); }
+};
+
+/** GET /api/members/:id/payments/:paymentId/slip — the slip image (private; short-lived link). */
+export const memberPaymentSlip = async (req: Request, res: Response) => {
+    try {
+        const p = await prisma.memberPayment.findFirst({ where: { id: String(req.params.paymentId), memberId: String(req.params.id) } });
+        // slips live one level deeper than public files (member-slips/<memberId>/<file>), so the public /files route cannot serve them
+        if (!p?.slipPath || !/^member-slips\/[0-9a-f-]{36}\/[A-Za-z0-9._-]+$/.test(p.slipPath)) return res.status(404).json({ error: 'ไม่พบสลิป' });
+        res.set('Cache-Control', 'private, no-store');
+        res.json({ url: await signedDownloadUrl(p.slipPath, 300) });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'เปิดสลิปไม่สำเร็จ' }); }
+};
+
+/** POST /api/members/:id/payments/:paymentId/review  { action: 'confirm' | 'reject', reason? } */
+export const reviewMemberPayment = async (req: Request, res: Response) => {
+    try {
+        const action = String(req.body.action);
+        if (action !== 'confirm' && action !== 'reject') return res.status(400).json({ error: 'คำสั่งไม่ถูกต้อง' });
+        const reason = String(req.body.reason || '').trim().slice(0, 300);
+        if (action === 'reject' && !reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผล (สมาชิกจะเห็นข้อความนี้)' });
+        const p = await prisma.memberPayment.findFirst({ where: { id: String(req.params.paymentId), memberId: String(req.params.id) } });
+        if (!p) return res.status(404).json({ error: 'ไม่พบรายการ' });
+        if (p.status !== 'pending') return res.status(400).json({ error: 'รายการนี้ตรวจสอบไปแล้ว' });
+        const amount = req.body.amount !== undefined ? parseInt(String(req.body.amount), 10) : p.amount; // the team may correct the amount from the slip
+        if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'จำนวนเงินไม่ถูกต้อง' });
+        res.json(await prisma.memberPayment.update({
+            where: { id: p.id },
+            data: { status: action === 'confirm' ? 'confirmed' : 'rejected', amount, reviewedAt: new Date(), reviewedBy: who(req), rejectReason: action === 'reject' ? reason : null },
+        }));
+    } catch (e) { console.error(e); res.status(500).json({ error: 'บันทึกผลไม่สำเร็จ' }); }
 };

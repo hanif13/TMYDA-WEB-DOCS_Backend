@@ -11,7 +11,9 @@ import {
     updateMemberFee,
     addMemberPayment,
     deleteMemberPayment,
-    createMemberAccount
+    createMemberAccount,
+    memberPaymentSlip,
+    reviewMemberPayment
 } from '../controllers/member.controller';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 
@@ -45,5 +47,7 @@ router.put('/:id/fee', authenticateToken as any, authorizePermission('members.ed
 router.post('/:id/payments', authenticateToken as any, authorizePermission('members.edit') as any, addMemberPayment);
 router.delete('/:id/payments/:paymentId', authenticateToken as any, authorizePermission('members.edit') as any, deleteMemberPayment);
 router.post('/:id/account', authenticateToken as any, authorizePermission('members.edit') as any, createMemberAccount);
+router.get('/:id/payments/:paymentId/slip', authenticateToken as any, authorizePermission('members.view') as any, memberPaymentSlip);
+router.post('/:id/payments/:paymentId/review', authenticateToken as any, authorizePermission('members.edit') as any, reviewMemberPayment);
 
 export default router;

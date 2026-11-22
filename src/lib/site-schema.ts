@@ -71,6 +71,8 @@ export const SETTING_SHAPES: Record<string, Shape> = {
         conditions: 'S',           // ข้อตกลงที่ต้องติ๊กยอมรับทุกข้อ
         questions: [{ label: 's', help: 's', required: 'b' }],
         approvedMessage: 's',      // ข้อความเพิ่มเติมในอีเมลแจ้งอนุมัติ
+        // บัญชีรับค่าบำรุงสมาชิก (ว่าง = ใช้บัญชีเดียวกับหน้าบริจาค)
+        feeBankName: 's', feeAccountName: 's', feeAccountNo: 's', feeQrUrl: 's', feeNote: 's',
     },
 };
 

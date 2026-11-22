@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import multer from 'multer';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import { memberAuth, requireApproved } from '../lib/member-auth';
 import * as m from '../controllers/site-member.controller';
@@ -28,6 +29,11 @@ memberRoutes.post('/unsubscribe', limiter(20), mailing.unsubscribe);
 memberRoutes.get('/me', memberAuth as any, m.me);
 memberRoutes.put('/me', memberAuth as any, m.updateMe);
 memberRoutes.put('/me/fee', memberAuth as any, m.updateMyFee);
+memberRoutes.put('/me/application', memberAuth as any, m.updateMyApplication);
+// slip images are compressed by the website first; the hard cap stops anything large reaching storage
+const slipUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: m.SLIP_MAX_BYTES, files: 1 } });
+memberRoutes.post('/me/payments', memberAuth as any, (req, res, next) => slipUpload.single('slip')(req, res, (err: any) =>
+    err ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'ไฟล์สลิปใหญ่เกิน 1 MB' : 'อัปโหลดไฟล์ไม่สำเร็จ' }) : next()), m.submitMyPayment as any);
 memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
 memberRoutes.post('/me/resubmit', memberAuth as any, m.resubmit);
 memberRoutes.get('/me/activity', memberAuth as any, m.myActivity);

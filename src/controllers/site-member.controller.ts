@@ -9,7 +9,9 @@ import { prisma } from '../lib/prisma';
 import { readSettings } from './site.controller';
 import { anonymousName, consumeToken, issueToken, MemberRequest, signMemberToken } from '../lib/member-auth';
 import { mail } from '../lib/site-mail';
-import { membershipView, validateFee, validateMemberForm } from '../lib/member-application';
+import { membershipView, nextUnpaidMonth, validateFee, validateMemberForm } from '../lib/member-application';
+import { uploadFile } from '../lib/file-storage';
+import crypto from 'crypto';
 
 const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -194,8 +196,78 @@ export const resetPassword = async (req: Request, res: Response) => {
 };
 
 // ─── Signed-in member ────────────────────────────────────────
+/** Where members pay the fee: the membership account, or the donation account when none is set. */
+async function feePaymentInfo() {
+    const s = await readSettings();
+    const m = (s.membership ?? {}) as any, d = (s.donation ?? {}) as any;
+    const own = !!(m.feeAccountNo || m.feeQrUrl);
+    return {
+        bankName: own ? m.feeBankName : d.bankName, accountName: own ? m.feeAccountName : d.accountName,
+        accountNo: own ? m.feeAccountNo : d.accountNo, qrUrl: own ? m.feeQrUrl : d.qrUrl, note: m.feeNote || '',
+    };
+}
+
 export const me = async (req: MemberRequest, res: Response) => {
-    try { res.json(publicMember(await withMember(req.member!.id))); } catch (e) { fail(res, e, 'โหลดข้อมูลไม่สำเร็จ'); }
+    try { res.json({ ...publicMember(await withMember(req.member!.id)), feePayment: await feePaymentInfo() }); } catch (e) { fail(res, e, 'โหลดข้อมูลไม่สำเร็จ'); }
+};
+
+/** สมาชิกแก้ข้อมูลใบสมัครของตนเองทั้งหมด (ยกเว้นอีเมลเข้าสู่ระบบ ค่าบำรุง และสถานะ) */
+export const updateMyApplication = async (req: MemberRequest, res: Response) => {
+    try {
+        const acc = req.member!;
+        if (!acc.memberId) return res.status(400).json({ error: 'บัญชีนี้ยังไม่เชื่อมกับทะเบียนสมาชิก กรุณาติดต่อกลุ่มงานสมาชิก' });
+        const current = await prisma.member.findUnique({ where: { id: acc.memberId } });
+        const r = validateMemberForm(req.body, current?.email ?? acc.email, { fee: false });
+        if ('error' in r) return res.status(400).json({ error: r.error });
+        const { memberType: _t, monthlyFee: _f, email: _e, ...data } = r.data;
+        await prisma.member.update({ where: { id: acc.memberId }, data: data as any });
+        await prisma.siteMember.update({
+            where: { id: acc.id },
+            data: {
+                name: data.fullName, phone: data.phoneNumber, province: data.workProvince, birthdate: data.birthDate,
+                ...(typeof req.body.emailOptOut === 'boolean' ? { emailOptOut: req.body.emailOptOut } : {}),
+            },
+        });
+        res.json(publicMember(await withMember(acc.id)));
+    } catch (e) { fail(res, e, 'บันทึกข้อมูลไม่สำเร็จ'); }
+};
+
+const SLIP_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+export const SLIP_MAX_BYTES = 1024 * 1024; // the website compresses before upload; anything bigger is refused
+
+/**
+ * POST /api/member/me/payments (multipart: slip, amount, months)
+ * The member pays and attaches the transfer slip; the payment waits for the member team to confirm.
+ * It covers the first unpaid month(s), so this month's reminder goes away straight after upload.
+ */
+export const submitMyPayment = async (req: MemberRequest, res: Response) => {
+    try {
+        const acc = req.member!;
+        if (acc.status !== 'approved' || !acc.memberId) return res.status(403).json({ error: 'แจ้งชำระได้เฉพาะสมาชิกที่ได้รับอนุมัติแล้ว' });
+        const file = (req as any).file as Express.Multer.File | undefined;
+        if (!file) return res.status(400).json({ error: 'กรุณาแนบสลิปการโอนเงิน' });
+        const ext = SLIP_TYPES[file.mimetype];
+        if (!ext) return res.status(400).json({ error: 'สลิปต้องเป็นไฟล์รูปภาพ (JPG, PNG หรือ WEBP)' });
+        if (file.size > SLIP_MAX_BYTES) return res.status(400).json({ error: 'ไฟล์สลิปใหญ่เกิน 1 MB' });
+        const amount = parseInt(String(req.body.amount), 10);
+        const months = parseInt(String(req.body.months ?? 1), 10);
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.status(400).json({ error: 'จำนวนเงินไม่ถูกต้อง' });
+        if (!Number.isFinite(months) || months < 1 || months > 24) return res.status(400).json({ error: 'จำนวนเดือนไม่ถูกต้อง (1–24 เดือน)' });
+        const pending = await prisma.memberPayment.count({ where: { memberId: acc.memberId, status: 'pending' } });
+        if (pending >= 3) return res.status(429).json({ error: 'มีรายการรอตรวจสอบหลายรายการแล้ว กรุณารอทีมงานตรวจสอบก่อน' });
+        const payments = await prisma.memberPayment.findMany({ where: { memberId: acc.memberId } });
+        const start = nextUnpaidMonth(payments);
+        const path = `member-slips/${acc.memberId}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+        await uploadFile(path, file.buffer, file.mimetype);
+        await prisma.memberPayment.create({
+            data: {
+                memberId: acc.memberId, amount, months, periodStart: new Date(`${start}-01T00:00:00+07:00`), paidAt: new Date(),
+                method: 'โอน (แจ้งผ่านเว็บไซต์)', note: String(req.body.note || '').trim().slice(0, 200) || null,
+                status: 'pending', slipPath: path, recordedBy: 'สมาชิกแจ้งชำระ',
+            },
+        });
+        res.status(201).json(publicMember(await withMember(acc.id)));
+    } catch (e) { fail(res, e, 'แจ้งชำระไม่สำเร็จ'); }
 };
 
 /** สมาชิกปรับจำนงค่าบำรุงรายเดือนเอง (ไม่ต่ำกว่าขั้นต่ำตามข้อบังคับ) */

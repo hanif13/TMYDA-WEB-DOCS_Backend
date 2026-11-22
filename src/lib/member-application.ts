@@ -48,7 +48,8 @@ export function validateFee(memberType: unknown, monthlyFee: unknown): { error: 
 }
 
 /** The full application (same required fields as the original form) + fee pledge. */
-export function validateMemberForm(b: any, email: string): { error: string } | { data: MemberData } {
+export function validateMemberForm(b: any, email: string, opts: { fee?: boolean } = {}): { error: string } | { data: MemberData } {
+    const needFee = opts.fee !== false;
     const req: [string, string][] = [
         ['fullName', 'ชื่อ-สกุล'], ['nickname', 'ชื่อเล่น'], ['bloodType', 'กรุ๊ปเลือด'], ['address', 'ที่อยู่ตามทะเบียนบ้าน'],
         ['phoneNumber', 'เบอร์โทรติดต่อ'], ['facebook', 'Facebook'], ['lineId', 'ID Line'], ['emergencyContact', 'ข้อมูลคนที่ติดต่อได้ยามฉุกเฉิน'],
@@ -64,7 +65,7 @@ export function validateMemberForm(b: any, email: string): { error: string } | {
     if (!birthDate) return { error: 'กรุณากรอกวันเกิด' };
     const married = s(b.maritalStatus) !== 'โสด';
     if (married && (int(b.childrenBoys) === null || int(b.childrenGirls) === null)) return { error: 'กรุณากรอกจำนวนลูกชายและลูกหญิง (ใส่ 0 ถ้าไม่มี)' };
-    const fee = validateFee(b.memberType, b.monthlyFee);
+    const fee = needFee ? validateFee(b.memberType, b.monthlyFee) : { memberType: '', monthlyFee: 0 };
     if ('error' in fee) return fee;
     const now = new Date();
     let age = now.getFullYear() - birthDate.getUTCFullYear();
@@ -86,24 +87,53 @@ export function validateMemberForm(b: any, email: string): { error: string } | {
     };
 }
 
+/** Bangkok calendar month of a date as "YYYY-MM". */
+const ym = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 7);
+const addMonths = (key: string, n: number) => {
+    const [y, m] = key.split('-').map(Number);
+    const t = y * 12 + (m - 1) + n;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+};
+/** Months a payment covers: from periodStart (or the month it was paid) for `months` months. */
+export function coveredMonths(p: { periodStart: Date | null; paidAt: Date; months: number }) {
+    const start = ym(p.periodStart ?? p.paidAt);
+    return Array.from({ length: Math.max(1, p.months) }, (_, i) => addMonths(start, i));
+}
+/** First month not yet covered by a confirmed or pending payment, from this month. */
+export function nextUnpaidMonth(payments: any[]) {
+    const covered = new Set(payments.filter(p => p.status !== 'rejected').flatMap(coveredMonths));
+    let k = ym(new Date());
+    while (covered.has(k)) k = addMonths(k, 1);
+    return k;
+}
+
 /** Membership summary for the member's own profile (fee pledge + payment history). */
 export function membershipView(member: any) {
     if (!member) return null;
-    const payments = (member.payments ?? []).map((p: any) => ({
+    const raw = member.payments ?? [];
+    const payments = raw.map((p: any) => ({
         id: p.id, amount: p.amount, months: p.months, periodStart: p.periodStart, paidAt: p.paidAt, method: p.method, note: p.note,
+        status: p.status ?? 'confirmed', hasSlip: !!p.slipPath, rejectReason: p.status === 'rejected' ? p.rejectReason : null,
     }));
+    const confirmed = payments.filter((p: any) => p.status === 'confirmed');
+    const thisMonth = ym(new Date());
+    const nextDue = nextUnpaidMonth(raw);
     const year = new Date().getFullYear();
     return {
         fullName: member.fullName, nickname: member.nickname, phoneNumber: member.phoneNumber, workProvince: member.workProvince,
         status: member.status, joinedAt: member.createdAt,
         memberType: member.memberType, memberTypeLabel: memberTypeLabel(member.memberType),
         monthlyFee: member.monthlyFee, minFee: member.memberType ? FEE_MIN[member.memberType] : null,
-        paidThisYear: payments.filter((p: any) => new Date(p.paidAt).getFullYear() === year).reduce((n: number, p: any) => n + p.amount, 0),
-        paidTotal: payments.reduce((n: number, p: any) => n + p.amount, 0),
+        paidThisYear: confirmed.filter((p: any) => new Date(p.paidAt).getFullYear() === year).reduce((n: number, p: any) => n + p.amount, 0),
+        paidTotal: confirmed.reduce((n: number, p: any) => n + p.amount, 0),
+        /** this month has no payment yet (confirmed or waiting for review) → show the red notice */
+        dueNow: member.status === 'อนุมัติ' && nextDue === thisMonth,
+        thisMonth, nextDue,
+        pendingCount: payments.filter((p: any) => p.status === 'pending').length,
         payments,
         /** the application as filled in (for re-submitting after a rejection) */
         form: {
-            fullName: member.fullName, nickname: member.nickname ?? '', birthDate: member.birthDate ? new Date(member.birthDate).toISOString().slice(0, 10) : '',
+            email: member.email ?? '', fullName: member.fullName, nickname: member.nickname ?? '', birthDate: member.birthDate ? new Date(member.birthDate).toISOString().slice(0, 10) : '',
             bloodType: member.bloodType ?? '', address: member.address ?? '', phoneNumber: member.phoneNumber ?? '', facebook: member.facebook ?? '', lineId: member.lineId ?? '',
             emergencyContact: member.emergencyContact ?? '', education: member.education ?? '', institution: member.institution ?? '', fieldOfStudy: member.fieldOfStudy ?? '',
             occupation: member.occupation ?? '', workplace: member.workplace ?? '', workProvince: member.workProvince ?? '', maritalStatus: member.maritalStatus ?? '',
