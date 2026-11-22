@@ -6,7 +6,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import { CATEGORY_TYPES, clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
+import { CATEGORY_TYPES, categoryListSpec, clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const optStr = (v: unknown) => str(v) || null;
@@ -322,14 +322,13 @@ const CATEGORY_KEY = 'contentCategories';
 async function categoryLists() {
     const row = await prisma.siteSetting.findUnique({ where: { key: CATEGORY_KEY } });
     const saved = ((row?.value ?? {}) as Record<string, unknown>);
-    const items = await prisma.siteContent.findMany({ where: { type: { in: Object.keys(CATEGORY_TYPES) } }, select: { type: true, category: true, data: true } });
+    const types = Array.from(new Set(Object.keys(CATEGORY_TYPES).map(k => categoryListSpec(k).type)));
+    const items = await prisma.siteContent.findMany({ where: { type: { in: types } }, select: { type: true, category: true, data: true } });
     const out: Record<string, string[]> = {};
     for (const [type, defaults] of Object.entries(CATEGORY_TYPES)) {
+        const spec = categoryListSpec(type);
         const list = Array.isArray(saved[type]) ? (saved[type] as unknown[]).filter((x): x is string => typeof x === 'string') : defaults;
-        const used = items.filter(i => i.type === type).flatMap(i => {
-            const d = i.data as any;
-            return Array.isArray(d?.categories) && d.categories.length ? d.categories : i.category ? [i.category] : [];
-        });
+        const used = items.filter(i => i.type === spec.type && (!spec.category || i.category === spec.category)).flatMap(i => namesOf(i, spec.field));
         out[type] = Array.from(new Set([...list, ...used].map(x => String(x).trim()).filter(Boolean)));
     }
     return out;
@@ -341,15 +340,26 @@ async function saveCategoryList(type: string, list: string[]) {
 }
 const cleanName = (v: unknown) => str(v).replace(/\s+/g, ' ').slice(0, 60);
 
-/** Rewrite every item of a type: rename or remove one category. */
-async function rewriteItems(type: string, from: string, to: string | null) {
-    const items = await prisma.siteContent.findMany({ where: { type } });
+/** Names an item carries for a list: data.categories (falling back to `category`) or data.topics. */
+function namesOf(it: { category: string | null; data: unknown }, field: 'categories' | 'topics'): string[] {
+    const d = (it.data ?? {}) as any;
+    if (field === 'topics') return Array.isArray(d.topics) ? d.topics : [];
+    return Array.isArray(d.categories) && d.categories.length ? d.categories : it.category ? [it.category] : [];
+}
+
+/** Rewrite every item of a list: rename or remove one name. */
+async function rewriteItems(key: string, from: string, to: string | null) {
+    const spec = categoryListSpec(key);
+    const items = await prisma.siteContent.findMany({ where: { type: spec.type, ...(spec.category ? { category: spec.category } : {}) } });
     for (const it of items) {
         const d = (it.data ?? {}) as any;
-        const cats: string[] = Array.isArray(d.categories) && d.categories.length ? d.categories : it.category ? [it.category] : [];
+        const cats = namesOf(it, spec.field);
         if (!cats.includes(from)) continue;
         const next = Array.from(new Set(cats.flatMap(c => (c === from ? (to ? [to] : []) : [c]))));
-        await prisma.siteContent.update({ where: { id: it.id }, data: { category: next[0] ?? null, data: { ...d, categories: next } } });
+        await prisma.siteContent.update({
+            where: { id: it.id },
+            data: spec.field === 'topics' ? { data: { ...d, topics: next } } : { category: next[0] ?? null, data: { ...d, categories: next } },
+        });
     }
 }
 

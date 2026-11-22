@@ -150,7 +150,7 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
         label: 'บทความ',
         categories: ['academic', 'encyclopedia', 'biography', 'youth-advice'],
         data: {
-            excerpt: 's', body: 's', tags: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's',
+            excerpt: 's', body: 's', tags: 'S', topics: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's',
             // posts moved over from the news page keep their album, video and origin
             images: 'S', videoUrl: 's', sourceUrl: 's', department: 's', isPinned: 'b',
         },
@@ -190,7 +190,22 @@ export const CATEGORY_TYPES: Record<string, string[]> = {
     book: [],
     video: [],
     partner: ['องค์กรศาสนา', 'การศึกษา', 'เยาวชน', 'สื่อ', 'ภาคประชาสังคม'],
+    // หมวดย่อยภายในแต่ละหมวดของบทความ (เก็บใน data.topics; `category` ยังเป็นหมวดหลักของบทความ)
+    'article:academic': [],
+    'article:encyclopedia': [],
+    'article:biography': [],
+    'article:youth-advice': [],
 };
+
+/**
+ * Where a managed list lives. Plain keys are content types whose items keep the names in data.categories
+ * (and the first one in `category`); "article:<category>" lists are topics inside one article category,
+ * kept in data.topics without touching `category`.
+ */
+export function categoryListSpec(key: string): { type: string; category: string | null; field: 'categories' | 'topics' } {
+    const [type, category] = key.split(':');
+    return category ? { type, category, field: 'topics' } : { type, category: null, field: 'categories' };
+}
 
 export const WEBBOARDS = ['youth-care', 'general'] as const;
 export const THREAD_STATUSES = ['pending', 'published', 'hidden'] as const;
