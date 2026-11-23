@@ -152,7 +152,7 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
         label: 'บทความ',
         categories: ['academic', 'encyclopedia', 'biography', 'youth-advice'],
         data: {
-            excerpt: 's', body: 's', tags: 'S', topics: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's',
+            excerpt: 's', body: 's', icon: 's', tags: 'S', topics: 'S', author: 's', readMinutes: 'n', views: 'n', audience: 's', era: 's', fileName: 's', filePages: 'n', tone: 's',
             // posts moved over from the news page keep their album, video and origin
             images: 'S', videoUrl: 's', sourceUrl: 's', department: 's', isPinned: 'b',
         },
