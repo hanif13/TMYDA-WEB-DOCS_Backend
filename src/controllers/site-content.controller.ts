@@ -251,6 +251,15 @@ const publicContentSelect = {
     id: true, type: true, slug: true, category: true, title: true, coverUrl: true, fileUrl: true, data: true, date: true, updatedAt: true,
 } as const;
 
+/** Course fields anyone may see; the rest of a members-only course comes from /api/member/courses/:slug. */
+const COURSE_PUBLIC_KEYS = ['level', 'duration', 'audience', 'summary', 'seats', 'tone', 'applyUrl', 'tags', 'tagline', 'organizer', 'access'];
+export function redactForPublic<T extends { type: string; data: any }>(item: T): T {
+    if (item.type !== 'course' || item.data?.access !== 'member') return item;
+    const data: Record<string, unknown> = { locked: true };
+    for (const k of COURSE_PUBLIC_KEYS) if (k in (item.data ?? {})) data[k] = item.data[k];
+    return { ...item, data };
+}
+
 export const publicContentList = async (req: Request, res: Response) => {
     try {
         const type = String(req.params.type);
@@ -258,7 +267,8 @@ export const publicContentList = async (req: Request, res: Response) => {
         const where: any = { type, isPublished: true };
         const category = str(req.query.category);
         if (category) where.OR = [{ category }, { data: { path: ['categories'], array_contains: [category] } }];
-        res.json(await prisma.siteContent.findMany({ where, orderBy: contentOrder, select: publicContentSelect }));
+        const items = await prisma.siteContent.findMany({ where, orderBy: contentOrder, select: publicContentSelect });
+        res.json(items.map(redactForPublic));
     } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
 };
 
@@ -274,7 +284,20 @@ export const publicContentDetail = async (req: Request, res: Response) => {
             where: { type, isPublished: true, category: item.category, id: { not: item.id } },
             orderBy: contentOrder, take: 3, select: publicContentSelect,
         });
-        res.json({ ...item, related });
+        res.json({ ...redactForPublic(item), related: related.map(redactForPublic) });
+    } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
+};
+
+/** GET /api/member/courses/:slug — the whole course, for approved members (members-only courses are redacted on the public API). */
+export const memberCourseDetail = async (req: Request, res: Response) => {
+    try {
+        const item = await prisma.siteContent.findFirst({
+            where: { type: 'course', slug: String(req.params.slug), isPublished: true },
+            select: publicContentSelect,
+        });
+        if (!item) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+        res.set('Cache-Control', 'private, no-store');
+        res.json(item);
     } catch (e) { fail(res, e, 'โหลดเนื้อหาไม่สำเร็จ'); }
 };
 

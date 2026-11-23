@@ -6,3 +6,6 @@ node_modules
 wrangler.toml
 .wrangler
 .dev.vars
+
+# members-only content (course data) is kept outside the public repo
+scripts/data/

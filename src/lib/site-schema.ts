@@ -162,6 +162,19 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
         data: {
             level: 's', duration: 's', audience: 's', summary: 's', seats: 's', tone: 's', applyUrl: 's',
             modules: 'S', instructors: 'S', documents: [{ name: 's', access: 's', url: 's' }], tags: 'S',
+            // ── full course content (shown to members only when access = 'member') ──
+            access: 's', tagline: 's', organizer: 's', background: 's',
+            objectives: 'S', outcomes: [{ level: 's', items: 'S' }],
+            stages: [{ title: 's', arabic: 's', description: 's', outcome: 's' }],
+            outline: [{ phase: 's', items: 'S' }],
+            schedule: [{ day: 's', title: 's', stage: 's', outcome: 's', items: 'S' }],
+            nasihat: [{ day: 's', time: 's', title: 's', body: 's' }],
+            activities: [{ day: 's', time: 's', title: 's', body: 's' }],
+            sloganArabic: 's', sloganMeaning: 's', sloganSource: 's', mission: 's',
+            anthemArabic: 's', anthemMeaning: 's',
+            anasheed: [{ title: 's', lyrics: 's' }],
+            halaqah: [{ title: 's', reading: 's', body: 's' }],
+            sections: [{ title: 's', body: 's' }],
         },
     },
     camp: {

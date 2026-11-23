@@ -6,6 +6,7 @@ import { memberAuth, requireApproved } from '../lib/member-auth';
 import * as m from '../controllers/site-member.controller';
 import * as admin from '../controllers/site-member-admin.controller';
 import * as mailing from '../controllers/site-mailing.controller';
+import { memberCourseDetail } from '../controllers/site-content.controller';
 
 // Requests come from the public website server; the key includes the email so one
 // busy network does not block everyone, while repeated attempts on one account are slowed.
@@ -40,6 +41,7 @@ memberRoutes.post('/me/payments', memberAuth as any, (req, res, next) => slipUpl
 memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
 memberRoutes.post('/me/resubmit', memberAuth as any, m.resubmit);
 memberRoutes.get('/me/activity', memberAuth as any, m.myActivity);
+memberRoutes.get('/courses/:slug', memberAuth as any, requireApproved as any, memberCourseDetail);
 memberRoutes.post('/threads', memberAuth as any, requireApproved as any, m.createThread);
 memberRoutes.post('/threads/:id/comments', memberAuth as any, requireApproved as any, m.createComment);
 
