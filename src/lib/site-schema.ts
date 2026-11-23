@@ -172,8 +172,9 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
         },
     },
     book: {
-        label: 'หนังสือแนะนำ',
-        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's', categories: 'S', tags: 'S' },
+        label: 'หนังสือ',
+        // fileLink: a Google Drive (or other) link used instead of uploading the PDF here
+        data: { author: 's', access: 's', publisher: 's', year: 'n', pages: 'n', summary: 's', toc: 'S', tone: 's', categories: 'S', tags: 'S', fileLink: 's' },
     },
     video: {
         label: 'วิดีโอแนะนำ',
