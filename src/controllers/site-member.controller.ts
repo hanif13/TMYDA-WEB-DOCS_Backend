@@ -387,3 +387,42 @@ export const myActivity = async (req: MemberRequest, res: Response) => {
         res.json({ threads: threads.map(({ _count, ...t }) => ({ ...t, commentCount: _count.comments })), comments });
     } catch (e) { fail(res, e, 'โหลดกิจกรรมไม่สำเร็จ'); }
 };
+
+// ─── Saved items (บันทึกไว้อ่าน) ─────────────────────────────
+const BOOKMARK_KINDS = ['news', 'article', 'book', 'video', 'course', 'camp'];
+const BOOKMARK_PATH = /^\/(news|news\/camps|knowledge\/[a-z-]+|about\/courses)\/[A-Za-z0-9._~%-]{1,200}$/;
+
+export const listBookmarks = async (req: MemberRequest, res: Response) => {
+    try {
+        res.json(await prisma.siteBookmark.findMany({
+            where: { memberId: req.member!.id }, orderBy: { createdAt: 'desc' }, take: 500,
+            select: { path: true, kind: true, title: true, coverUrl: true, createdAt: true },
+        }));
+    } catch (e) { fail(res, e, 'โหลดรายการที่บันทึกไม่สำเร็จ'); }
+};
+
+/** POST { path, kind, title, coverUrl } — save; same path again just updates the title/picture. */
+export const addBookmark = async (req: MemberRequest, res: Response) => {
+    try {
+        const path = str(req.body.path, 240), kind = str(req.body.kind, 20), title = str(req.body.title, 300);
+        const cover = str(req.body.coverUrl, 1000);
+        if (!BOOKMARK_PATH.test(path) || !BOOKMARK_KINDS.includes(kind) || !title) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+        const memberId = req.member!.id;
+        if ((await prisma.siteBookmark.count({ where: { memberId } })) >= 500) return res.status(400).json({ error: 'บันทึกได้สูงสุด 500 รายการ' });
+        const coverUrl = /^https?:\/\//.test(cover) ? cover : null;
+        await prisma.siteBookmark.upsert({
+            where: { memberId_path: { memberId, path } },
+            create: { memberId, path, kind, title, coverUrl },
+            update: { title, coverUrl },
+        });
+        res.status(201).json({ ok: true });
+    } catch (e) { fail(res, e, 'บันทึกไม่สำเร็จ'); }
+};
+
+/** DELETE ?path=/news/... */
+export const removeBookmark = async (req: MemberRequest, res: Response) => {
+    try {
+        await prisma.siteBookmark.deleteMany({ where: { memberId: req.member!.id, path: str(req.query.path, 240) } });
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ลบไม่สำเร็จ'); }
+};

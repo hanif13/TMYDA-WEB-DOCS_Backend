@@ -30,6 +30,9 @@ memberRoutes.get('/me', memberAuth as any, m.me);
 memberRoutes.put('/me', memberAuth as any, m.updateMe);
 memberRoutes.put('/me/fee', memberAuth as any, m.updateMyFee);
 memberRoutes.put('/me/application', memberAuth as any, m.updateMyApplication);
+memberRoutes.get('/me/bookmarks', memberAuth as any, m.listBookmarks);
+memberRoutes.post('/me/bookmarks', memberAuth as any, m.addBookmark);
+memberRoutes.delete('/me/bookmarks', memberAuth as any, m.removeBookmark);
 // slip images are compressed by the website first; the hard cap stops anything large reaching storage
 const slipUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: m.SLIP_MAX_BYTES, files: 1 } });
 memberRoutes.post('/me/payments', memberAuth as any, (req, res, next) => slipUpload.single('slip')(req, res, (err: any) =>

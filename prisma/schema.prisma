@@ -486,6 +486,7 @@ model SiteMember {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   tokens          SiteMemberToken[]
+  bookmarks       SiteBookmark[]
 
   @@index([status, createdAt])
 }
@@ -512,6 +513,21 @@ model MemberPayment {
 
   @@index([memberId, paidAt])
   @@index([status])
+}
+
+// รายการที่สมาชิกบันทึกไว้ (ข่าว บทความ หนังสือ วิดีโอ ฯลฯ) — เก็บลิงก์ + ชื่อ/ภาพ ณ ตอนบันทึก
+model SiteBookmark {
+  id        String     @id @default(uuid())
+  memberId  String
+  member    SiteMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  path      String // ลิงก์ในเว็บ 1 เช่น /news/<slug>
+  kind      String // news | article | book | video | course | camp
+  title     String
+  coverUrl  String?
+  createdAt DateTime   @default(now())
+
+  @@unique([memberId, path])
+  @@index([memberId, createdAt])
 }
 
 // ลิงก์ยืนยันอีเมล / ตั้งรหัสผ่านใหม่ (เก็บเฉพาะค่า hash)
