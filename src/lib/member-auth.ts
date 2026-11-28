@@ -14,7 +14,7 @@ const TYP = 'site-member';
 export type MemberRequest = Request & { member?: Awaited<ReturnType<typeof prisma.siteMember.findUnique>> & {} };
 
 export function signMemberToken(m: { id: string; tokenVersion: number }) {
-    return jwt.sign({ sub: m.id, v: m.tokenVersion, typ: TYP }, secret(), { expiresIn: '7d' });
+    return jwt.sign({ sub: m.id, v: m.tokenVersion, typ: TYP }, secret(), { expiresIn: '1d' });
 }
 
 /** Requires a valid member session. Suspended accounts and old sessions (after a password change) are rejected. */
