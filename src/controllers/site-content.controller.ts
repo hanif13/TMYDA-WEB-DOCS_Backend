@@ -3,6 +3,7 @@
 // and webboard moderation. Admin CRUD + public read API.
 // ============================================================
 import { Request, Response } from 'express';
+import { contentAccess } from './site-member.controller';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
@@ -291,6 +292,9 @@ export const publicContentDetail = async (req: Request, res: Response) => {
 /** GET /api/member/courses/:slug — the whole course, for approved members (members-only courses are redacted on the public API). */
 export const memberCourseDetail = async (req: Request, res: Response) => {
     try {
+        // overdue fee → the full course stays locked (the public summary is still shown)
+        const access = await contentAccess((req as any).member.id);
+        if (!access.ok) return res.status(403).json({ code: access.code, error: access.error });
         const item = await prisma.siteContent.findFirst({
             where: { type: 'course', slug: String(req.params.slug), isPublished: true },
             select: publicContentSelect,

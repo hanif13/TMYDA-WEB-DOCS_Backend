@@ -236,7 +236,7 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
         const { id } = req.params;
         const { status, note } = req.body;
 
-        const validStatuses = ['รอตรวจสอบ', 'อนุมัติ', 'ไม่อนุมัติ'];
+        const validStatuses = ['รอตรวจสอบ', 'อนุมัติ', 'ไม่อนุมัติ', 'ยกเลิก'];
         if (!validStatuses.includes(status)) {
             return res.status(400).json({ error: 'สถานะไม่ถูกต้อง' });
         }
@@ -255,12 +255,15 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
         const acc = before.account;
         if (acc && acc.status !== 'unverified' && before.status !== status) {
             const who = (req as any).user?.name || (req as any).user?.username || null;
-            if (status === 'อนุมัติ' && acc.status !== 'approved' && acc.status !== 'suspended') {
+            if (status === 'อนุมัติ' && acc.status !== 'approved' && acc.status !== 'suspended') { // pending, rejected or cancelled
                 const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'approved', reviewedAt: new Date(), reviewedBy: who, reviewNote: null } });
                 await mail.approved(m, ((await readSettings()).membership as any)?.approvedMessage ?? '');
             } else if (status === 'ไม่อนุมัติ' && acc.status !== 'rejected') {
                 const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'rejected', reviewedAt: new Date(), reviewedBy: who, reviewNote: note || null } });
                 await mail.rejected(m, note || '');
+            } else if (status === 'ยกเลิก' && acc.status !== 'cancelled') {
+                const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'cancelled', reviewedAt: new Date(), reviewedBy: who, reviewNote: note || null, tokenVersion: { increment: 1 } } });
+                await mail.cancelled(m, note || '', true);
             } else if (status === 'รอตรวจสอบ' && acc.status !== 'pending') {
                 await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'pending' } });
             }

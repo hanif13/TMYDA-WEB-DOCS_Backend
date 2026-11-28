@@ -73,6 +73,8 @@ export const SETTING_SHAPES: Record<string, Shape> = {
         approvedMessage: 's',      // ข้อความเพิ่มเติมในอีเมลแจ้งอนุมัติ
         // บัญชีรับค่าบำรุงสมาชิก (ว่าง = ใช้บัญชีเดียวกับหน้าบริจาค)
         feeBankName: 's', feeAccountName: 's', feeAccountNo: 's', feeQrUrl: 's', feeNote: 's',
+        // ล็อกเนื้อหาสมาชิกเมื่อค้างค่าบำรุงเดือนปัจจุบันเกิน feeGraceDays วัน (นับจากต้นเดือน / วันอนุมัติ / feeEnforceFrom)
+        feeLockEnabled: 'b', feeGraceDays: 'n', feeEnforceFrom: 's',
     },
 };
 
@@ -143,6 +145,10 @@ SETTING_DEFAULTS.membership = {
         { label: 'เหตุผลที่อยากเป็นสมาชิก', help: '', required: false },
     ],
     approvedMessage: 'ตอนนี้คุณดาวน์โหลดหนังสือ ดูวิดีโอพิเศษ ตั้งกระทู้ และปรึกษาทีม Youth Care ได้แล้ว',
+    feeLockEnabled: true,
+    feeGraceDays: 7,
+    // the rule starts here: nobody is locked for months before it existed
+    feeEnforceFrom: '2026-11-29',
 };
 
 // ─── List content (SiteContent.type) ──────────────────────────

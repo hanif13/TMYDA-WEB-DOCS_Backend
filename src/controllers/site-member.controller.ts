@@ -9,7 +9,7 @@ import { prisma } from '../lib/prisma';
 import { readSettings } from './site.controller';
 import { anonymousName, consumeToken, issueToken, MemberRequest, signMemberToken } from '../lib/member-auth';
 import { mail } from '../lib/site-mail';
-import { membershipView, nextUnpaidMonth, validateFee, validateMemberForm } from '../lib/member-application';
+import { feeLock, FeeLockRules, membershipView, nextUnpaidMonth, validateFee, validateMemberForm } from '../lib/member-application';
 import { uploadFile } from '../lib/file-storage';
 import crypto from 'crypto';
 
@@ -29,7 +29,7 @@ type Membership = {
     autoApprove: boolean; minAge: number | null; guardianUnderAge: number | null;
     requirePhone: boolean; requireProvince: boolean; conditions: string[];
     questions: { label: string; help: string; required: boolean }[]; approvedMessage: string;
-};
+} & FeeLockRules;
 const membership = async () => (await readSettings()).membership as Membership;
 
 function ageOn(birth: Date, now = new Date()) {
@@ -60,7 +60,7 @@ function validateApplication(body: any, rules: Membership, email: string): { err
 /** The register record + payments for a signed-in account. */
 const withMember = (id: string) => prisma.siteMember.findUnique({ where: { id }, include: { member: { include: { payments: { orderBy: { paidAt: 'desc' } } } } } });
 
-export function publicMember(m: any) {
+export function publicMember(m: any, rules: FeeLockRules = {}) {
     return {
         id: m.id, email: m.email, name: m.name, phone: m.phone, province: m.province,
         birthdate: m.birthdate, guardianName: m.guardianName, guardianPhone: m.guardianPhone,
@@ -68,8 +68,20 @@ export function publicMember(m: any) {
         reviewNote: m.status === 'rejected' || m.status === 'suspended' ? m.reviewNote : null,
         emailOptOut: !!m.emailOptOut,
         mustChangePassword: !!m.mustChangePassword,
-        membership: membershipView(m.member),
+        membership: m.member ? { ...membershipView(m.member), ...(m.status === 'approved' ? feeLock(m.member, m.reviewedAt, rules) : {}) } : null,
     };
+}
+
+/** The signed-in account as the website sees it (with the fee lock worked out from the current rules). */
+const view = async (id: string) => publicMember(await withMember(id), await membership());
+
+/** Member-only content is open to approved members whose fee for this month is not overdue. */
+export async function contentAccess(accountId: string): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+    const m = await withMember(accountId);
+    if (!m || m.status !== 'approved') return { ok: false, code: 'not_member', error: 'เนื้อหานี้สำหรับสมาชิกที่ได้รับการอนุมัติแล้ว' };
+    const lock = feeLock(m.member, m.reviewedAt, await membership());
+    if (lock.feeLocked) return { ok: false, code: 'fee_due', error: 'ค่าบำรุงเดือนนี้ค้างชำระเกินกำหนด กรุณาแจ้งชำระเพื่อปลดล็อกเนื้อหาสมาชิก' };
+    return { ok: true };
 }
 
 const generic = { ok: true, message: 'หากข้อมูลถูกต้อง ระบบได้ส่งอีเมลถึงคุณแล้ว กรุณาตรวจสอบกล่องจดหมาย (รวมถึงโฟลเดอร์สแปม)' };
@@ -87,7 +99,8 @@ export const register = async (req: Request, res: Response) => {
         if ('error' in r) return res.status(400).json({ error: r.error });
 
         const existing = await prisma.siteMember.findUnique({ where: { email } });
-        if (existing && existing.status !== 'unverified') {
+        const reapply = existing && (existing.status === 'rejected' || existing.status === 'cancelled');
+        if (existing && existing.status !== 'unverified' && !reapply) {
             // Tell the owner, at most once per 10 minutes; the response stays the same.
             const recent = await prisma.siteEmailLog.findFirst({ where: { memberId: existing.id, kind: 'already-registered', createdAt: { gt: new Date(Date.now() - 10 * 60_000) } } });
             if (!recent) await mail.alreadyRegistered(existing);
@@ -100,7 +113,11 @@ export const register = async (req: Request, res: Response) => {
                 const memberId = existing.memberId
                     ? (await tx.member.update({ where: { id: existing.memberId }, data: { ...r.member, status: 'รอตรวจสอบ' } })).id
                     : (await tx.member.create({ data: { ...r.member, status: 'รอตรวจสอบ' } })).id;
-                return tx.siteMember.update({ where: { id: existing.id }, data: { ...r.account, passwordHash, memberId } });
+                // a re-application starts over: verify the email again, then wait for approval
+                return tx.siteMember.update({
+                    where: { id: existing.id },
+                    data: { ...r.account, passwordHash, memberId, status: 'unverified', reviewNote: null, reviewedAt: null, reviewedBy: null, tokenVersion: { increment: 1 } },
+                });
             }
             const member = await tx.member.create({ data: { ...r.member, status: 'รอตรวจสอบ' } });
             return tx.siteMember.create({ data: { ...r.account, email, passwordHash, memberId: member.id } });
@@ -165,8 +182,12 @@ export const login = async (req: Request, res: Response) => {
         }
         if (m.status === 'unverified') return res.status(403).json({ code: 'unverified', error: 'กรุณายืนยันอีเมลก่อนเข้าสู่ระบบ' });
         if (m.status === 'suspended') return res.status(403).json({ code: 'suspended', error: `บัญชีนี้ถูกระงับ${m.reviewNote ? `: ${m.reviewNote}` : ''}` });
+        if (m.status === 'pending') return res.status(403).json({ code: 'pending', error: 'ใบสมัครของคุณอยู่ระหว่างการพิจารณา ทีมงานจะแจ้งทางอีเมลเมื่ออนุมัติแล้ว จากนั้นจึงเข้าสู่ระบบได้' });
+        if (m.status === 'rejected') return res.status(403).json({ code: 'rejected', error: `ใบสมัครไม่ผ่านการพิจารณา${m.reviewNote ? `: ${m.reviewNote}` : ''} — สมัครใหม่ได้ที่หน้าสมัครสมาชิก` });
+        if (m.status === 'cancelled') return res.status(403).json({ code: 'cancelled', error: 'บัญชีนี้ยกเลิกการเป็นสมาชิกแล้ว หากต้องการกลับมาเป็นสมาชิก สมัครใหม่ได้ที่หน้าสมัครสมาชิก' });
+        if (m.status !== 'approved') return res.status(403).json({ code: m.status, error: 'บัญชีนี้ยังเข้าสู่ระบบไม่ได้' });
         const updated = await prisma.siteMember.update({ where: { id: m.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-        res.json({ token: signMemberToken(updated), member: publicMember(await withMember(updated.id)) });
+        res.json({ token: signMemberToken(updated), member: await view(updated.id) });
     } catch (e) { fail(res, e, 'เข้าสู่ระบบไม่สำเร็จ'); }
 };
 
@@ -208,7 +229,7 @@ async function feePaymentInfo() {
 }
 
 export const me = async (req: MemberRequest, res: Response) => {
-    try { res.json({ ...publicMember(await withMember(req.member!.id)), feePayment: await feePaymentInfo() }); } catch (e) { fail(res, e, 'โหลดข้อมูลไม่สำเร็จ'); }
+    try { res.json({ ...await view(req.member!.id), feePayment: await feePaymentInfo() }); } catch (e) { fail(res, e, 'โหลดข้อมูลไม่สำเร็จ'); }
 };
 
 /** สมาชิกแก้ข้อมูลใบสมัครของตนเองทั้งหมด (ยกเว้นอีเมลเข้าสู่ระบบ ค่าบำรุง และสถานะ) */
@@ -228,7 +249,7 @@ export const updateMyApplication = async (req: MemberRequest, res: Response) => 
                 ...(typeof req.body.emailOptOut === 'boolean' ? { emailOptOut: req.body.emailOptOut } : {}),
             },
         });
-        res.json(publicMember(await withMember(acc.id)));
+        res.json(await view(acc.id));
     } catch (e) { fail(res, e, 'บันทึกข้อมูลไม่สำเร็จ'); }
 };
 
@@ -266,7 +287,7 @@ export const submitMyPayment = async (req: MemberRequest, res: Response) => {
                 status: 'pending', slipPath: path, recordedBy: 'สมาชิกแจ้งชำระ',
             },
         });
-        res.status(201).json(publicMember(await withMember(acc.id)));
+        res.status(201).json(await view(acc.id));
     } catch (e) { fail(res, e, 'แจ้งชำระไม่สำเร็จ'); }
 };
 
@@ -278,7 +299,7 @@ export const updateMyFee = async (req: MemberRequest, res: Response) => {
         const f = validateFee(req.body.memberType, req.body.monthlyFee);
         if ('error' in f) return res.status(400).json({ error: f.error });
         await prisma.member.update({ where: { id: memberId }, data: f });
-        res.json(publicMember(await withMember(req.member!.id)));
+        res.json(await view(req.member!.id));
     } catch (e) { fail(res, e, 'บันทึกค่าบำรุงไม่สำเร็จ'); }
 };
 
@@ -295,7 +316,7 @@ export const updateMe = async (req: MemberRequest, res: Response) => {
         });
         // keep the register record (เว็บ 2) in step with the member's own edits
         if (m.memberId) await prisma.member.update({ where: { id: m.memberId }, data: { fullName: name, ...(phone ? { phoneNumber: phone.replace(/[\s-]/g, '') } : {}), workProvince: province || null } });
-        res.json(publicMember(await withMember(m.id)));
+        res.json(await view(m.id));
     } catch (e) { fail(res, e, 'บันทึกข้อมูลไม่สำเร็จ'); }
 };
 
@@ -313,6 +334,23 @@ export const changePassword = async (req: MemberRequest, res: Response) => {
 };
 
 /** After a rejection: update the application and send it for review again. */
+/** สมาชิกยกเลิกการเป็นสมาชิกด้วยตนเอง (ยืนยันด้วยรหัสผ่าน) — ออกจากระบบทุกอุปกรณ์ */
+export const cancelMyMembership = async (req: MemberRequest, res: Response) => {
+    try {
+        const acc = req.member!;
+        const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 128) : '';
+        if (!(await bcrypt.compare(password, acc.passwordHash))) return res.status(400).json({ error: 'รหัสผ่านไม่ถูกต้อง' });
+        const reason = str(req.body.reason, 500);
+        const m = await prisma.siteMember.update({
+            where: { id: acc.id },
+            data: { status: 'cancelled', reviewedAt: new Date(), reviewedBy: 'สมาชิกยกเลิกเอง', reviewNote: reason || null, tokenVersion: { increment: 1 } },
+        });
+        if (m.memberId) await prisma.member.update({ where: { id: m.memberId }, data: { status: 'ยกเลิก' } });
+        await mail.cancelled(m, reason, false);
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ยกเลิกสมาชิกไม่สำเร็จ'); }
+};
+
 export const resubmit = async (req: MemberRequest, res: Response) => {
     try {
         if (req.member!.status !== 'rejected') return res.status(400).json({ error: 'ยื่นใบสมัครใหม่ได้เฉพาะใบสมัครที่ไม่ผ่านการพิจารณา' });
@@ -330,7 +368,7 @@ export const resubmit = async (req: MemberRequest, res: Response) => {
             data: { ...r.account, memberId, status, submittedAt: now, reviewNote: null, reviewedAt: rules.autoApprove ? now : null, reviewedBy: rules.autoApprove ? 'อนุมัติอัตโนมัติ' : null },
         });
         if (rules.autoApprove) await mail.approved(m, rules.approvedMessage); else await mail.received(m);
-        res.json(publicMember(await withMember(m.id)));
+        res.json(await view(m.id));
     } catch (e) { fail(res, e, 'ส่งใบสมัครไม่สำเร็จ'); }
 };
 

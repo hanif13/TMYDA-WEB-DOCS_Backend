@@ -40,6 +40,7 @@ memberRoutes.post('/me/payments', memberAuth as any, (req, res, next) => slipUpl
     err ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'ไฟล์สลิปใหญ่เกิน 1 MB' : 'อัปโหลดไฟล์ไม่สำเร็จ' }) : next()), m.submitMyPayment as any);
 memberRoutes.post('/me/password', memberAuth as any, m.changePassword);
 memberRoutes.post('/me/resubmit', memberAuth as any, m.resubmit);
+memberRoutes.post('/me/cancel', memberAuth as any, m.cancelMyMembership);
 memberRoutes.get('/me/activity', memberAuth as any, m.myActivity);
 memberRoutes.get('/courses/:slug', memberAuth as any, requireApproved as any, memberCourseDetail);
 memberRoutes.post('/threads', memberAuth as any, requireApproved as any, m.createThread);
@@ -54,6 +55,7 @@ memberAdminRoutes.get('/members/:id', ...view, admin.getMember);
 memberAdminRoutes.post('/members/:id/approve', ...edit, admin.approveMember);
 memberAdminRoutes.post('/members/:id/reject', ...edit, admin.rejectMember);
 memberAdminRoutes.post('/members/:id/suspend', ...edit, admin.suspendMember);
+memberAdminRoutes.post('/members/:id/cancel', ...edit, admin.cancelMember);
 memberAdminRoutes.post('/members/:id/reactivate', ...edit, admin.reactivateMember);
 memberAdminRoutes.post('/members/:id/resend-verification', ...edit, admin.resendVerificationAdmin);
 memberAdminRoutes.put('/members/:id/note', ...edit, admin.updateAdminNote);

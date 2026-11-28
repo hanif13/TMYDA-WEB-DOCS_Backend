@@ -99,20 +99,23 @@ export const mail = {
     received: (m: M) => sendMemberEmail({
         to: m.email, memberId: m.id, kind: 'received', subject: 'ได้รับใบสมัครสมาชิกแล้ว',
         title: 'ยืนยันอีเมลเรียบร้อย ใบสมัครอยู่ระหว่างพิจารณา',
-        paragraphs: [`คุณ${m.name} ทีมงานได้รับใบสมัครของคุณแล้ว และจะแจ้งผลการพิจารณาทางอีเมลนี้`, 'ระหว่างนี้คุณเข้าสู่ระบบเพื่อดูสถานะใบสมัครได้ตลอดเวลา'],
-        button: { label: 'ดูสถานะใบสมัคร', url: `${PUBLIC_SITE_URL}/profile` },
+        paragraphs: [`คุณ${m.name} ทีมงานได้รับใบสมัครของคุณแล้ว และจะแจ้งผลการพิจารณาทางอีเมลนี้`, 'คุณจะเข้าสู่ระบบได้หลังจากใบสมัครได้รับการอนุมัติ'],
     }),
     approved: (m: M, extra: string) => sendMemberEmail({
         to: m.email, memberId: m.id, kind: 'approved', subject: 'ผลการสมัครสมาชิก: อนุมัติแล้ว',
         title: 'ยินดีต้อนรับสู่สมาชิกเว็บไซต์ 🎉',
-        paragraphs: [`คุณ${m.name} ใบสมัครของคุณได้รับการอนุมัติแล้ว`, ...(extra ? [extra] : [])],
+        paragraphs: [
+            `คุณ${m.name} ใบสมัครของคุณได้รับการอนุมัติแล้ว คุณเป็นสมาชิกแล้ว และเข้าสู่ระบบด้วยอีเมลกับรหัสผ่านที่ตั้งไว้ได้ทันที`,
+            ...(extra ? [extra] : []),
+            'กรุณาแจ้งชำระค่าบำรุงสมาชิกเดือนแรก (แนบสลิปในหน้าโปรไฟล์) ภายใน 7 วัน มิฉะนั้นเนื้อหาสำหรับสมาชิกจะถูกล็อกจนกว่าจะชำระ',
+        ],
         button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
     }),
     rejected: (m: M, reason: string) => sendMemberEmail({
         to: m.email, memberId: m.id, kind: 'rejected', subject: 'ผลการสมัครสมาชิก',
         title: 'ใบสมัครยังไม่ผ่านการพิจารณา',
-        paragraphs: [`คุณ${m.name} ขออภัย ใบสมัครของคุณยังไม่ผ่านการพิจารณาในครั้งนี้`, `เหตุผล: ${reason}`, 'คุณสามารถเข้าสู่ระบบ แก้ไขข้อมูล แล้วยื่นใบสมัครใหม่ได้'],
-        button: { label: 'แก้ไขและยื่นใหม่', url: `${PUBLIC_SITE_URL}/profile` },
+        paragraphs: [`คุณ${m.name} ขออภัย ใบสมัครของคุณยังไม่ผ่านการพิจารณาในครั้งนี้`, `เหตุผล: ${reason}`, 'คุณสามารถสมัครใหม่ด้วยอีเมลเดิมได้ที่หน้าสมัครสมาชิก'],
+        button: { label: 'สมัครใหม่', url: `${PUBLIC_SITE_URL}/register` },
     }),
     suspended: (m: M, reason: string) => sendMemberEmail({
         to: m.email, memberId: m.id, kind: 'suspended', subject: 'บัญชีสมาชิกถูกระงับ',
@@ -125,6 +128,17 @@ export const mail = {
         title: 'บัญชีของคุณกลับมาใช้งานได้แล้ว',
         paragraphs: [`คุณ${m.name} ทีมงานได้ยกเลิกการระงับบัญชีของคุณแล้ว`],
         button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
+    }),
+    cancelled: (m: M, reason: string, byStaff: boolean) => sendMemberEmail({
+        to: m.email, memberId: m.id, kind: 'cancelled', subject: 'ยกเลิกการเป็นสมาชิกแล้ว',
+        title: 'การเป็นสมาชิกของคุณถูกยกเลิกแล้ว',
+        paragraphs: [
+            byStaff ? `คุณ${m.name} ทีมงานได้ยกเลิกการเป็นสมาชิกของคุณแล้ว` : `คุณ${m.name} เราได้ยกเลิกการเป็นสมาชิกตามที่คุณขอแล้ว`,
+            ...(reason ? [`เหตุผล: ${reason}`] : []),
+            'บัญชีนี้จะเข้าสู่ระบบไม่ได้อีก หากต้องการกลับมาเป็นสมาชิก สมัครใหม่ด้วยอีเมลเดิมได้ทุกเมื่อ',
+        ],
+        button: { label: 'สมัครสมาชิกใหม่', url: `${PUBLIC_SITE_URL}/register` },
+        footnote: byStaff ? 'หากมีข้อสงสัย กรุณาติดต่อทีมงานผ่านหน้าติดต่อประสานงาน' : 'หากคุณไม่ได้เป็นผู้ยกเลิก กรุณาติดต่อทีมงานโดยเร็ว',
     }),
     reset: (m: M, token: string) => sendMemberEmail({
         to: m.email, memberId: m.id, kind: 'reset', subject: 'ตั้งรหัสผ่านใหม่',

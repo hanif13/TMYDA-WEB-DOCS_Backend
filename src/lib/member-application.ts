@@ -107,6 +107,28 @@ export function nextUnpaidMonth(payments: any[]) {
     return k;
 }
 
+export type FeeLockRules = { feeLockEnabled?: boolean; feeGraceDays?: number | null; feeEnforceFrom?: string };
+
+/** Start of a Bangkok calendar month ("YYYY-MM") as an instant. */
+const monthStart = (key: string) => new Date(`${key}-01T00:00:00+07:00`);
+
+/**
+ * Member-only content locks when this month's fee has no payment (a slip waiting for review counts)
+ * `feeGraceDays` days after the latest of: the start of the month, the day the member was approved,
+ * and the day the rule took effect (`feeEnforceFrom`). A rejected slip does not count.
+ */
+export function feeLock(member: any, approvedAt: Date | null, rules: FeeLockRules, now = new Date()) {
+    const thisMonth = ym(now);
+    const grace = rules.feeGraceDays && rules.feeGraceDays > 0 ? rules.feeGraceDays : 7;
+    const covered = !!member && nextUnpaidMonth(member.payments ?? []) !== thisMonth;
+    const starts = [monthStart(thisMonth).getTime()];
+    if (approvedAt) starts.push(new Date(approvedAt).getTime());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rules.feeEnforceFrom ?? '')) starts.push(new Date(`${rules.feeEnforceFrom}T00:00:00+07:00`).getTime());
+    const dueBy = new Date(Math.max(...starts) + grace * 86_400_000);
+    const locked = rules.feeLockEnabled !== false && !covered && now > dueBy;
+    return { feeLocked: locked, feeDueBy: covered ? null : dueBy.toISOString(), feeGraceDays: grace };
+}
+
 /** Membership summary for the member's own profile (fee pledge + payment history). */
 export function membershipView(member: any) {
     if (!member) return null;

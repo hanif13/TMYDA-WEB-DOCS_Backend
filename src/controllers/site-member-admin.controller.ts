@@ -10,7 +10,7 @@ import { mail } from '../lib/site-mail';
 import { readSettings } from './site.controller';
 
 const str = (v: unknown, max = 1000) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const STATUSES = ['unverified', 'pending', 'approved', 'rejected', 'suspended'];
+const STATUSES = ['unverified', 'pending', 'approved', 'rejected', 'suspended', 'cancelled'];
 const fail = (res: Response, err: unknown, msg: string) => {
     console.error(msg, err);
     return res.status(500).json({ error: msg });
@@ -61,11 +61,11 @@ async function decide(req: AuthRequest, res: Response, opts: { from: string[]; t
         data: {
             status: opts.to, reviewedAt: new Date(), reviewedBy: req.user?.username ?? null,
             reviewNote: opts.needReason ? reason : null,
-            ...(opts.to === 'suspended' ? { tokenVersion: { increment: 1 } } : {}), // sign out everywhere
+            ...(opts.to === 'suspended' || opts.to === 'cancelled' ? { tokenVersion: { increment: 1 } } : {}), // sign out everywhere
         },
     });
     // keep the register record (เว็บ 2 → ข้อมูลสมาชิก) in step
-    const registerStatus = opts.to === 'approved' ? 'อนุมัติ' : opts.to === 'rejected' ? 'ไม่อนุมัติ' : null;
+    const registerStatus = opts.to === 'approved' ? 'อนุมัติ' : opts.to === 'rejected' ? 'ไม่อนุมัติ' : opts.to === 'cancelled' ? 'ยกเลิก' : null;
     if (updated.memberId && registerStatus) await prisma.member.update({ where: { id: updated.memberId }, data: { status: registerStatus } });
     const emailStatus = await opts.send(updated, reason);
     res.json({ status: updated.status, emailStatus });
@@ -83,8 +83,13 @@ export const suspendMember = (req: AuthRequest, res: Response) =>
     decide(req, res, { from: ['approved', 'pending'], to: 'suspended', needReason: true, send: (m, r) => mail.suspended(m, r) })
         .catch(e => fail(res, e, 'ระงับบัญชีไม่สำเร็จ'));
 
+// POST /api/site/members/:id/cancel — ยกเลิกการเป็นสมาชิก (เหตุผลไม่บังคับ; ส่งอีเมลแจ้ง)
+export const cancelMember = (req: AuthRequest, res: Response) =>
+    decide(req, res, { from: ['approved', 'pending', 'suspended'], to: 'cancelled', send: (m, r) => mail.cancelled(m, r, true) })
+        .catch(e => fail(res, e, 'ยกเลิกสมาชิกไม่สำเร็จ'));
+
 export const reactivateMember = (req: AuthRequest, res: Response) =>
-    decide(req, res, { from: ['suspended'], to: 'approved', send: m => mail.reactivated(m) })
+    decide(req, res, { from: ['suspended', 'cancelled'], to: 'approved', send: m => mail.reactivated(m) })
         .catch(e => fail(res, e, 'ยกเลิกการระงับไม่สำเร็จ'));
 
 export const updateAdminNote = async (req: AuthRequest, res: Response) => {

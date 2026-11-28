@@ -17,7 +17,7 @@ export function signMemberToken(m: { id: string; tokenVersion: number }) {
     return jwt.sign({ sub: m.id, v: m.tokenVersion, typ: TYP }, secret(), { expiresIn: '1d' });
 }
 
-/** Requires a valid member session. Suspended accounts and old sessions (after a password change) are rejected. */
+/** Requires a valid session of an approved member. Old sessions (after a password change or cancellation) are rejected. */
 export async function memberAuth(req: MemberRequest, res: Response, next: NextFunction) {
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบ' });
@@ -25,7 +25,8 @@ export async function memberAuth(req: MemberRequest, res: Response, next: NextFu
         const p = jwt.verify(token, secret()) as { sub: string; v: number; typ: string };
         if (p.typ !== TYP) throw new Error('wrong token type');
         const m = await prisma.siteMember.findUnique({ where: { id: p.sub } });
-        if (!m || m.tokenVersion !== p.v || m.status === 'suspended' || m.status === 'unverified') {
+        // only approved members have a session (pending / rejected / cancelled / suspended accounts cannot sign in)
+        if (!m || m.tokenVersion !== p.v || m.status !== 'approved') {
             return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบใหม่' });
         }
         req.member = m;
