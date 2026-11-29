@@ -61,6 +61,29 @@ export function layout(title: string, paragraphs: string[], button?: { label: st
 </div></body></html>`;
 }
 
+/** "ชื่อ <email>" or "email" → { name, email } (the sender in SMTP_FROM). */
+function parseFrom(from: string) {
+    const m = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from);
+    return m ? { name: m[1] || ORG, email: m[2] } : { name: ORG, email: from.trim() };
+}
+
+/**
+ * Brevo transactional email over HTTPS (MEMBER_EMAIL_MODE=brevo + BREVO_API_KEY).
+ * Railway blocks outbound SMTP below its Pro plan, so production sends through this API instead.
+ * The sender (SMTP_FROM, or BREVO_SENDER) must be a verified sender in Brevo.
+ */
+async function sendViaBrevo(to: string, subject: string, html: string, headers?: Record<string, string>) {
+    const key = process.env.BREVO_API_KEY;
+    if (!key) throw new Error('BREVO_API_KEY is not set');
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': key, 'Content-Type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sender: parseFrom(process.env.BREVO_SENDER || process.env.SMTP_FROM || ''), to: [{ email: to }], subject, htmlContent: html, ...(headers ? { headers } : {}) }),
+        signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 300)}`);
+}
+
 export async function sendMemberEmail(opts: {
     to: string; kind: string; memberId?: string; subject: string;
     title: string; paragraphs: string[]; button?: { label: string; url: string }; footnote?: string;
@@ -72,9 +95,12 @@ export async function sendMemberEmail(opts: {
     const subject = `${opts.subject} | ${ORG}`;
     let status = 'logged';
     let error: string | null = null;
-    if (process.env.MEMBER_EMAIL_MODE === 'smtp') {
+    const mode = process.env.MEMBER_EMAIL_MODE;
+    if (mode === 'smtp' || mode === 'brevo') {
         try {
-            await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>` } : undefined });
+            const headers = unsub ? { 'List-Unsubscribe': `<${unsub}>` } : undefined;
+            if (mode === 'brevo') await sendViaBrevo(opts.to, subject, html, headers);
+            else await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html, headers });
             status = 'sent';
         } catch (e: any) {
             status = 'failed';
