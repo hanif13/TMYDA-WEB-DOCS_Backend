@@ -84,6 +84,27 @@ async function sendViaBrevo(to: string, subject: string, html: string, headers?:
     if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }
 
+/**
+ * Gmail through a Google Apps Script web app (MEMBER_EMAIL_MODE=gas): free, sends from the Gmail
+ * account that owns the script, over HTTPS (Railway blocks SMTP). GAS_MAIL_URL is the web app URL,
+ * GAS_MAIL_SECRET must match the script's MAIL_SECRET property. Script: docs/gmail-apps-script.gs
+ */
+async function sendViaAppsScript(to: string, subject: string, html: string) {
+    const url = process.env.GAS_MAIL_URL, secret = process.env.GAS_MAIL_SECRET;
+    if (!url || !secret) throw new Error('GAS_MAIL_URL / GAS_MAIL_SECRET is not set');
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // Apps Script reads the raw body
+        body: JSON.stringify({ secret, to, subject, html, name: parseFrom(process.env.SMTP_FROM || '').name }),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(30_000),
+    });
+    const text = await res.text();
+    let data: any = null;
+    try { data = JSON.parse(text); } catch { /* not JSON: an HTML error page from Google */ }
+    if (!res.ok || !data?.ok) throw new Error(`Apps Script: ${data?.error ?? `${res.status} ${text.slice(0, 200)}`}`);
+}
+
 export async function sendMemberEmail(opts: {
     to: string; kind: string; memberId?: string; subject: string;
     title: string; paragraphs: string[]; button?: { label: string; url: string }; footnote?: string;
@@ -96,10 +117,11 @@ export async function sendMemberEmail(opts: {
     let status = 'logged';
     let error: string | null = null;
     const mode = process.env.MEMBER_EMAIL_MODE;
-    if (mode === 'smtp' || mode === 'brevo') {
+    if (mode === 'smtp' || mode === 'brevo' || mode === 'gas') {
         try {
             const headers = unsub ? { 'List-Unsubscribe': `<${unsub}>` } : undefined;
-            if (mode === 'brevo') await sendViaBrevo(opts.to, subject, html, headers);
+            if (mode === 'gas') await sendViaAppsScript(opts.to, subject, html);
+            else if (mode === 'brevo') await sendViaBrevo(opts.to, subject, html, headers);
             else await smtp().sendMail({ from: process.env.SMTP_FROM, to: opts.to, subject, html, headers });
             status = 'sent';
         } catch (e: any) {
