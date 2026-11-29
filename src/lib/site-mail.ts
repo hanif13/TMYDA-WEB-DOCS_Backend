@@ -7,11 +7,12 @@
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { prisma } from './prisma';
+import { effectiveTemplate, renderTemplate, MailTemplate, TemplateKind } from './mail-templates';
 
 export const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL || 'http://localhost:3100').replace(/\/$/, '');
 const ORG = 'กลุ่มฟิตยะตุลฮัก';
 
-let transport: nodemailer.Transporter | null = null;
+let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
 function smtp() {
     if (!transport) {
         transport = nodemailer.createTransport({
@@ -135,72 +136,52 @@ export async function sendMemberEmail(opts: {
 }
 
 // ─── Messages used by the member flow ─────────────────────────
+// Text comes from the editable templates (lib/mail-templates.ts, SiteSetting "emailTemplates");
+// the links stay here in code.
 type M = { id: string; email: string; name: string };
 
+export const EMAIL_TEMPLATE_KEY = 'emailTemplates';
+
+export async function savedTemplates(): Promise<Partial<Record<TemplateKind, Partial<MailTemplate>>>> {
+    try {
+        const row = await prisma.siteSetting.findUnique({ where: { key: EMAIL_TEMPLATE_KEY } });
+        return (row?.value as any) || {};
+    } catch { return {}; } // never let a settings problem stop a verification or reset email
+}
+
+/** Fills one template; also used by the web-2 preview. */
+export function buildTemplateEmail(kind: TemplateKind, saved: Partial<MailTemplate> | null | undefined, vars: Record<string, string>) {
+    const r = renderTemplate(effectiveTemplate(kind, saved), vars);
+    const url = TEMPLATE_URLS[kind](vars.token || '');
+    return { subject: r.subject, title: r.title, paragraphs: r.paragraphs, button: url ? { label: r.button, url } : undefined, footnote: r.footnote || undefined };
+}
+
+const TEMPLATE_URLS: Record<TemplateKind, (token: string) => string | null> = {
+    verify: t => `${PUBLIC_SITE_URL}/verify-email?token=${t}`,
+    received: () => null,
+    approved: () => `${PUBLIC_SITE_URL}/login`,
+    rejected: () => `${PUBLIC_SITE_URL}/register`,
+    suspended: () => `${PUBLIC_SITE_URL}/contact`,
+    reactivated: () => `${PUBLIC_SITE_URL}/login`,
+    cancelled: () => `${PUBLIC_SITE_URL}/register`,
+    cancelledByStaff: () => `${PUBLIC_SITE_URL}/register`,
+    reset: t => `${PUBLIC_SITE_URL}/reset-password?token=${t}`,
+    alreadyRegistered: () => `${PUBLIC_SITE_URL}/forgot-password`,
+};
+
+async function send(kind: TemplateKind, logKind: string, m: M, vars: Record<string, string> = {}) {
+    const saved = (await savedTemplates())[kind];
+    return sendMemberEmail({ to: m.email, memberId: m.id, kind: logKind, ...buildTemplateEmail(kind, saved, { name: m.name, ...vars }) });
+}
+
 export const mail = {
-    verify: (m: M, token: string) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'verify', subject: 'ยืนยันอีเมลเพื่อสมัครสมาชิก',
-        title: `สวัสดีคุณ${m.name}`,
-        paragraphs: ['ขอบคุณที่สมัครสมาชิกเว็บไซต์ กรุณากดปุ่มด้านล่างเพื่อยืนยันว่าอีเมลนี้เป็นของคุณ ใบสมัครจะถูกส่งให้ทีมงานพิจารณาหลังยืนยันอีเมลแล้ว'],
-        button: { label: 'ยืนยันอีเมล', url: `${PUBLIC_SITE_URL}/verify-email?token=${token}` },
-        footnote: 'ลิงก์มีอายุ 48 ชั่วโมง หากคุณไม่ได้สมัครสมาชิก ไม่ต้องทำอะไร บัญชีจะไม่ถูกเปิดใช้งาน',
-    }),
-    received: (m: M) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'received', subject: 'ได้รับใบสมัครสมาชิกแล้ว',
-        title: 'ยืนยันอีเมลเรียบร้อย ใบสมัครอยู่ระหว่างพิจารณา',
-        paragraphs: [`คุณ${m.name} ทีมงานได้รับใบสมัครของคุณแล้ว และจะแจ้งผลการพิจารณาทางอีเมลนี้`, 'คุณจะเข้าสู่ระบบได้หลังจากใบสมัครได้รับการอนุมัติ'],
-    }),
-    approved: (m: M, extra: string) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'approved', subject: 'ผลการสมัครสมาชิก: อนุมัติแล้ว',
-        title: 'ยินดีต้อนรับสู่สมาชิกเว็บไซต์ 🎉',
-        paragraphs: [
-            `คุณ${m.name} ใบสมัครของคุณได้รับการอนุมัติแล้ว คุณเป็นสมาชิกแล้ว และเข้าสู่ระบบด้วยอีเมลกับรหัสผ่านที่ตั้งไว้ได้ทันที`,
-            ...(extra ? [extra] : []),
-            'กรุณาแจ้งชำระค่าบำรุงสมาชิกเดือนแรก (แนบสลิปในหน้าโปรไฟล์) ภายใน 7 วัน มิฉะนั้นเนื้อหาสำหรับสมาชิกจะถูกล็อกจนกว่าจะชำระ',
-        ],
-        button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
-    }),
-    rejected: (m: M, reason: string) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'rejected', subject: 'ผลการสมัครสมาชิก',
-        title: 'ใบสมัครยังไม่ผ่านการพิจารณา',
-        paragraphs: [`คุณ${m.name} ขออภัย ใบสมัครของคุณยังไม่ผ่านการพิจารณาในครั้งนี้`, `เหตุผล: ${reason}`, 'คุณสามารถสมัครใหม่ด้วยอีเมลเดิมได้ที่หน้าสมัครสมาชิก'],
-        button: { label: 'สมัครใหม่', url: `${PUBLIC_SITE_URL}/register` },
-    }),
-    suspended: (m: M, reason: string) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'suspended', subject: 'บัญชีสมาชิกถูกระงับ',
-        title: 'บัญชีของคุณถูกระงับการใช้งาน',
-        paragraphs: [`คุณ${m.name} บัญชีสมาชิกของคุณถูกระงับชั่วคราว`, `เหตุผล: ${reason}`, 'หากมีข้อสงสัย กรุณาติดต่อทีมงานผ่านหน้าติดต่อประสานงาน'],
-        button: { label: 'ติดต่อทีมงาน', url: `${PUBLIC_SITE_URL}/contact` },
-    }),
-    reactivated: (m: M) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'reactivated', subject: 'บัญชีสมาชิกกลับมาใช้งานได้แล้ว',
-        title: 'บัญชีของคุณกลับมาใช้งานได้แล้ว',
-        paragraphs: [`คุณ${m.name} ทีมงานได้ยกเลิกการระงับบัญชีของคุณแล้ว`],
-        button: { label: 'เข้าสู่ระบบ', url: `${PUBLIC_SITE_URL}/login` },
-    }),
-    cancelled: (m: M, reason: string, byStaff: boolean) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'cancelled', subject: 'ยกเลิกการเป็นสมาชิกแล้ว',
-        title: 'การเป็นสมาชิกของคุณถูกยกเลิกแล้ว',
-        paragraphs: [
-            byStaff ? `คุณ${m.name} ทีมงานได้ยกเลิกการเป็นสมาชิกของคุณแล้ว` : `คุณ${m.name} เราได้ยกเลิกการเป็นสมาชิกตามที่คุณขอแล้ว`,
-            ...(reason ? [`เหตุผล: ${reason}`] : []),
-            'บัญชีนี้จะเข้าสู่ระบบไม่ได้อีก หากต้องการกลับมาเป็นสมาชิก สมัครใหม่ด้วยอีเมลเดิมได้ทุกเมื่อ',
-        ],
-        button: { label: 'สมัครสมาชิกใหม่', url: `${PUBLIC_SITE_URL}/register` },
-        footnote: byStaff ? 'หากมีข้อสงสัย กรุณาติดต่อทีมงานผ่านหน้าติดต่อประสานงาน' : 'หากคุณไม่ได้เป็นผู้ยกเลิก กรุณาติดต่อทีมงานโดยเร็ว',
-    }),
-    reset: (m: M, token: string) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'reset', subject: 'ตั้งรหัสผ่านใหม่',
-        title: 'คำขอตั้งรหัสผ่านใหม่',
-        paragraphs: [`คุณ${m.name} เราได้รับคำขอตั้งรหัสผ่านใหม่สำหรับบัญชีของคุณ`],
-        button: { label: 'ตั้งรหัสผ่านใหม่', url: `${PUBLIC_SITE_URL}/reset-password?token=${token}` },
-        footnote: 'ลิงก์มีอายุ 30 นาทีและใช้ได้ครั้งเดียว หากคุณไม่ได้ขอ ไม่ต้องทำอะไร รหัสผ่านเดิมยังใช้ได้',
-    }),
-    alreadyRegistered: (m: M) => sendMemberEmail({
-        to: m.email, memberId: m.id, kind: 'already-registered', subject: 'มีการสมัครสมาชิกด้วยอีเมลของคุณ',
-        title: 'อีเมลนี้มีบัญชีอยู่แล้ว',
-        paragraphs: ['มีผู้พยายามสมัครสมาชิกด้วยอีเมลนี้ ซึ่งมีบัญชีอยู่แล้ว หากเป็นคุณ ให้เข้าสู่ระบบ หรือตั้งรหัสผ่านใหม่หากจำไม่ได้'],
-        button: { label: 'ตั้งรหัสผ่านใหม่', url: `${PUBLIC_SITE_URL}/forgot-password` },
-        footnote: 'หากไม่ใช่คุณ ไม่ต้องทำอะไร บัญชีของคุณยังปลอดภัย',
-    }),
+    verify: (m: M, token: string) => send('verify', 'verify', m, { token }),
+    received: (m: M) => send('received', 'received', m),
+    approved: (m: M, extra: string, graceDays = 7) => send('approved', 'approved', m, { extra: extra || '', graceDays: String(graceDays) }),
+    rejected: (m: M, reason: string) => send('rejected', 'rejected', m, { reason: reason || '' }),
+    suspended: (m: M, reason: string) => send('suspended', 'suspended', m, { reason: reason || '' }),
+    reactivated: (m: M) => send('reactivated', 'reactivated', m),
+    cancelled: (m: M, reason: string, byStaff: boolean) => send(byStaff ? 'cancelledByStaff' : 'cancelled', 'cancelled', m, { reason: reason || '' }),
+    reset: (m: M, token: string) => send('reset', 'reset', m, { token }),
+    alreadyRegistered: (m: M) => send('alreadyRegistered', 'already-registered', m),
 };

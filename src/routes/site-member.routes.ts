@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { limiter } from '../lib/security';
 import multer from 'multer';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
+import * as emailTpl from '../controllers/email-template.controller';
 import { memberAuth, requireApproved } from '../lib/member-auth';
 import * as m from '../controllers/site-member.controller';
 import * as admin from '../controllers/site-member-admin.controller';
@@ -10,23 +11,18 @@ import { memberCourseDetail } from '../controllers/site-content.controller';
 
 // Requests come from the public website server; the key includes the email so one
 // busy network does not block everyone, while repeated attempts on one account are slowed.
-const keyBy = (req: any) => `${req.ip}|${String(req.body?.email || '').toLowerCase()}`;
-const limiter = (max: number) => rateLimit({
-    windowMs: 15 * 60 * 1000, max, keyGenerator: keyBy, standardHeaders: true, legacyHeaders: false,
-    validate: { keyGeneratorIpFallback: false },
-    message: { error: 'ทำรายการบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' },
-});
+const limit = (max: number) => limiter({ windowMs: 15 * 60 * 1000, max, extraKey: req => String(req.body?.email || '').toLowerCase() });
 
 // ─── /api/member/* (สมาชิกเว็บไซต์) ─────────────────────────
 export const memberRoutes = Router();
-memberRoutes.post('/register', limiter(10), m.register);
-memberRoutes.post('/verify', limiter(30), m.verifyEmail);
-memberRoutes.post('/resend-verification', limiter(5), m.resendVerification);
-memberRoutes.post('/login', limiter(20), m.login);
-memberRoutes.post('/forgot-password', limiter(5), m.forgotPassword);
-memberRoutes.post('/reset-password', limiter(10), m.resetPassword);
+memberRoutes.post('/register', limit(10), m.register);
+memberRoutes.post('/verify', limit(30), m.verifyEmail);
+memberRoutes.post('/resend-verification', limit(5), m.resendVerification);
+memberRoutes.post('/login', limit(20), m.login);
+memberRoutes.post('/forgot-password', limit(5), m.forgotPassword);
+memberRoutes.post('/reset-password', limit(10), m.resetPassword);
 
-memberRoutes.post('/unsubscribe', limiter(20), mailing.unsubscribe);
+memberRoutes.post('/unsubscribe', limit(20), mailing.unsubscribe);
 memberRoutes.get('/me', memberAuth as any, m.me);
 memberRoutes.put('/me', memberAuth as any, m.updateMe);
 memberRoutes.put('/me/fee', memberAuth as any, m.updateMyFee);
@@ -61,6 +57,12 @@ memberAdminRoutes.post('/members/:id/resend-verification', ...edit, admin.resend
 memberAdminRoutes.put('/members/:id/note', ...edit, admin.updateAdminNote);
 memberAdminRoutes.delete('/members/:id', ...edit, admin.deleteMember);
 // อีเมลข่าวสารถึงสมาชิก
+// อีเมลอัตโนมัติถึงสมาชิก (ข้อความแก้ได้ใน เว็บ 2)
+memberAdminRoutes.get('/email-templates', ...view, emailTpl.listEmailTemplates);
+memberAdminRoutes.post('/email-templates/preview', ...view, emailTpl.previewEmailTemplate);
+memberAdminRoutes.put('/email-templates/:kind', ...edit, emailTpl.saveEmailTemplate);
+memberAdminRoutes.delete('/email-templates/:kind', ...edit, emailTpl.resetEmailTemplate);
+
 memberAdminRoutes.get('/mailings', ...view, mailing.listMailings);
 memberAdminRoutes.get('/mailings/meta', ...view, mailing.mailingMeta);
 memberAdminRoutes.post('/mailings/count', ...view, mailing.audienceCount);

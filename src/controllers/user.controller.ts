@@ -6,6 +6,16 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import { parse } from 'csv-parse/sync';
 import { getDefaultPermissions, hasPermission, PERMISSION_CATALOG, ROLE_PRESETS } from '../config/permissions.config';
 import { yearsOf } from '../lib/year-access';
+import { passwordProblem } from '../lib/security';
+
+/**
+ * A non-super admin may only hand out permissions they hold themselves (in their working year),
+ * so users.edit cannot be used to climb to finance, settings, etc. Returns the ones not allowed.
+ */
+function notGrantable(req: AuthRequest, perms: string[]): string[] {
+    if (req.user?.role === 'SUPER_ADMIN') return [];
+    return perms.filter(p => !hasPermission(req.user!.permissions, p));
+}
 
 // Valid roles
 const VALID_ROLES = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'VIEWER'];
@@ -152,7 +162,11 @@ export const createUser = async (req: AuthRequest, res: Response) => {
         }
         const dept = await deptInYear(bodyDeptId || department, year);
         const perms = Array.isArray(permissions) ? permissions.map(String) : getDefaultPermissions(targetRole);
-        const passwordHash = await bcrypt.hash(password || '123456', 10);
+        const pwErr = passwordProblem(password);
+        if (pwErr) return res.status(400).json({ error: pwErr });
+        const extra = notGrantable(req, perms);
+        if (extra.length) return res.status(403).json({ error: `คุณให้สิทธิ์ที่ตัวเองไม่มีไม่ได้: ${extra.join(', ')}` });
+        const passwordHash = await bcrypt.hash(password, 10);
 
         const newUser = await prisma.user.create({
             data: {
@@ -190,7 +204,20 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
         if (email !== undefined) account.email = email;
         if (phoneNumber !== undefined) account.phoneNumber = phoneNumber;
         if (facebook !== undefined) account.facebook = facebook;
-        if (password) account.passwordHash = await bcrypt.hash(password, 10);
+        if (password) {
+            const pwErr = passwordProblem(password);
+            if (pwErr) return res.status(400).json({ error: pwErr });
+            account.passwordHash = await bcrypt.hash(password, 10);
+        }
+        // nobody raises their own role / permissions (a super admin does that for them)
+        if (id === req.user!.userId && !isSuper(req) && (role || Array.isArray(permissions))) {
+            return res.status(403).json({ error: 'แก้ไขระดับสิทธิ์ของตัวเองไม่ได้ กรุณาให้ผู้ดูแลระบบดำเนินการ' });
+        }
+        {
+            const wanted = Array.isArray(permissions) ? permissions.map(String) : role && role !== 'SUPER_ADMIN' ? getDefaultPermissions(role) : [];
+            const extra = notGrantable(req, wanted);
+            if (extra.length) return res.status(403).json({ error: `คุณให้สิทธิ์ที่ตัวเองไม่มีไม่ได้: ${extra.join(', ')}` });
+        }
 
         if (role) {
             if (![...YEAR_ROLES, 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Role ไม่ถูกต้อง' });
@@ -278,9 +305,8 @@ export const changePassword = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ error: 'กรุณากรอกรหัสผ่านเก่าและรหัสผ่านใหม่' });
         }
 
-        if (newPassword.length < 6) {
-            return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
-        }
+        const pwErr = passwordProblem(newPassword);
+        if (pwErr) return res.status(400).json({ error: pwErr });
 
         const user = await prisma.user.findUnique({ where: { id: userId } });
         if (!user) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
@@ -340,6 +366,9 @@ export const updatePermissions = async (req: AuthRequest, res: Response) => {
         const { user: target, ok } = await targetInMyYear(req, id);
         if (!target) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
         if (!ok) return res.status(403).json({ error: `ผู้ใช้นี้ไม่ได้อยู่ในปี ${req.user!.year}` });
+        if (id === req.user!.userId && !isSuper(req)) return res.status(403).json({ error: 'แก้ไขสิทธิ์ของตัวเองไม่ได้ กรุณาให้ผู้ดูแลระบบดำเนินการ' });
+        const extra = notGrantable(req, permissions.map(String));
+        if (extra.length) return res.status(403).json({ error: `คุณให้สิทธิ์ที่ตัวเองไม่มีไม่ได้: ${extra.join(', ')}` });
         if (target.role === 'SUPER_ADMIN') {
             await prisma.user.update({ where: { id }, data: { permissions } });
         } else {
@@ -452,7 +481,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
         for (const [index, record] of (records as any[]).entries()) {
             try {
                 const username = record.username || record['ชื่อผู้ใช้'];
-                const password = record.password || record['รหัสผ่าน'] || '123456';
+                const password = record.password || record['รหัสผ่าน'] || '';
                 const name = record.name || record['ชื่อ'];
                 const deptName = record.department || record['หน่วยงาน'];
                 const subDeptName = record.subDepartment || record['สังกัด'];
@@ -473,8 +502,17 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                     if (dept) deptId = dept.id;
                 }
 
-                const passwordHash = await bcrypt.hash(password, 10);
+                // an existing account keeps its password unless the file gives a new one;
+                // a new account needs a password that meets the rule (no default password)
+                const existing0 = await prisma.user.findUnique({ where: { username }, select: { id: true } });
+                if (password || !existing0) {
+                    const pwErr = passwordProblem(password);
+                    if (pwErr) { results.failed++; results.errors.push({ row: index + 2, error: pwErr }); continue; }
+                }
+                const passwordHash = password ? await bcrypt.hash(password, 10) : null;
                 const permissions = getDefaultPermissions(targetRole);
+                const extraPerms = notGrantable(req, permissions);
+                if (extraPerms.length) { results.failed++; results.errors.push({ row: index + 2, error: `ให้สิทธิ์ที่ตัวเองไม่มีไม่ได้ (${roleInput})` }); continue; }
 
                 // Check for existing user
                 const existingUser = await prisma.user.findUnique({ where: { username } });
@@ -490,7 +528,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                         where: { id: existingUser.id },
                         data: {
                             name: name || username,
-                            passwordHash,
+                            ...(passwordHash ? { passwordHash } : {}),
                             role: targetRole,
                             departmentId: deptId || existingUser.departmentId,
                             subDepartment: subDeptName || existingUser.subDepartment,
@@ -514,7 +552,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                     const created = await prisma.user.create({
                         data: {
                             username,
-                            passwordHash,
+                            passwordHash: passwordHash!, // required above for new accounts
                             name: name || username,
                             role: targetRole,
                             departmentId: deptId,

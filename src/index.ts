@@ -4,6 +4,7 @@ dotenv.config();
 
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import morgan from 'morgan';
 
 // Routes imports
@@ -35,15 +36,29 @@ const PORT = process.env.PORT || 4000;
 // Middleware
 import { context } from './lib/context';
 
+// Security headers (no X-Powered-By, nosniff, HSTS …). Web 2 shows PDFs from /files inside an
+// iframe, so framing is allowed for the web-2 origins only (frame-ancestors) and the CSP is kept
+// minimal: a full default-src policy can stop the browser's built-in PDF viewer.
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000').split(',').map(o => o.trim());
+app.disable('x-powered-by');
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    frameguard: false,
+    contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { 'default-src': helmet.contentSecurityPolicy.dangerouslyDisableDefaultSrc, 'frame-ancestors': ["'self'", ...corsOrigins], 'base-uri': ["'self'"], 'form-action': ["'self'"] },
+    },
+}));
+
 app.use(cors({
-    origin: (process.env.CORS_ORIGIN || 'http://localhost:3000').split(',').map(o => o.trim()),
+    origin: corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Year'] // X-Year = working year (lib/year-access)
 }));
 app.use(morgan('dev'));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Initialize AsyncLocalStorage for every request
 app.use((req, res, next) => {
@@ -85,10 +100,11 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error(`🔥 Uncaught Exception: ${err.message}`);
     console.error(err.stack);
-    res.status(500).json({ 
-        error: 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์', 
-        message: err.message,
-        stack: process.env.NODE_ENV === 'development' ? err.stack : undefined 
+    // details stay in the server log; clients only see them in local development
+    const dev = process.env.NODE_ENV === 'development';
+    res.status(err?.status && err.status < 500 ? err.status : 500).json({
+        error: err?.status && err.status < 500 ? 'คำขอไม่ถูกต้อง' : 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์',
+        ...(dev ? { message: err.message, stack: err.stack } : {}),
     });
 });
 

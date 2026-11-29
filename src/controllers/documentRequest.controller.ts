@@ -3,6 +3,15 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { yearFor } from '../lib/year-access';
+import { hasPermission } from '../config/permissions.config';
+
+/** Document managers (documents.edit) handle every request; others only their own. */
+const isDocManager = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], 'documents.edit');
+async function ownOrManage(req: AuthRequest, id: string) {
+    const r = await prisma.documentRequest.findUnique({ where: { id }, select: { requestedById: true } });
+    if (!r) return 'missing' as const;
+    return isDocManager(req) || (!!r.requestedById && r.requestedById === req.user?.userId) ? 'ok' as const : 'denied' as const;
+}
 // Removed unused doc-utils as createDocument logic handles numbering
 
 export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
@@ -30,8 +39,7 @@ export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         console.error("Error fetching document requests:", error);
         return res.status(500).json({ 
-            error: "Failed to fetch document requests", 
-            details: error instanceof Error ? error.message : String(error) 
+            error: "Failed to fetch document requests"
         });
     }
 };
@@ -63,6 +71,13 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
     try {
         const id = req.params.id as string;
         const { requestType, department, requestedBy, fields, status, resultDocId } = req.body;
+        const access = await ownOrManage(req, id);
+        if (access === 'missing') return res.status(404).json({ error: 'ไม่พบคำขอ' });
+        if (access === 'denied') return res.status(403).json({ error: 'แก้ไขได้เฉพาะคำขอของตัวเอง' });
+        // status and the result file are set by document managers only
+        if ((status !== undefined || resultDocId !== undefined) && !isDocManager(req)) {
+            return res.status(403).json({ error: 'เปลี่ยนสถานะหรือไฟล์ผลลัพธ์ได้เฉพาะผู้มีสิทธิ์จัดการเอกสาร' });
+        }
 
         const before = fields
             ? await prisma.documentRequest.findUnique({ where: { id }, select: { fields: true } })
@@ -90,8 +105,7 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
     } catch (error) {
         console.error("Error updating document request:", error);
         return res.status(500).json({ 
-            error: "Failed to update document request",
-            details: error instanceof Error ? error.message : String(error)
+            error: "Failed to update document request"
         });
     }
 };
@@ -99,6 +113,9 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
 export const deleteDocumentRequest = async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
+        const access = await ownOrManage(req, id);
+        if (access === 'missing') return res.status(404).json({ error: 'ไม่พบคำขอ' });
+        if (access === 'denied') return res.status(403).json({ error: 'ลบได้เฉพาะคำขอของตัวเอง' });
         const deleted = await prisma.documentRequest.delete({
             where: { id: id as string }
         });

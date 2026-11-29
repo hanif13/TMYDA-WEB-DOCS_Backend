@@ -72,7 +72,7 @@ async function decide(req: AuthRequest, res: Response, opts: { from: string[]; t
 }
 
 export const approveMember = (req: AuthRequest, res: Response) =>
-    decide(req, res, { from: ['pending', 'rejected'], to: 'approved', send: async m => mail.approved(m, (await readSettings()).membership.approvedMessage) })
+    decide(req, res, { from: ['pending', 'rejected'], to: 'approved', send: async m => { const r = (await readSettings()).membership; return mail.approved(m, r.approvedMessage, r.feeGraceDays ?? 7); } })
         .catch(e => fail(res, e, 'อนุมัติไม่สำเร็จ'));
 
 export const rejectMember = (req: AuthRequest, res: Response) =>

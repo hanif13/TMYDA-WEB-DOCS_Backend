@@ -1,11 +1,7 @@
 node_modules
-# Keep environment variables out of version control
+dist
+uploads
 .env
-
-/src/generated/prisma
-wrangler.toml
-.wrangler
-.dev.vars
-
-# members-only content (course data) is kept outside the public repo
-scripts/data/
+.env.*
+!.env.example
+.DS_Store

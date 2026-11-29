@@ -1,15 +1,14 @@
 import { Router } from 'express';
 import { login } from '../controllers/auth.controller';
-import rateLimit from 'express-rate-limit';
+import { limiter } from '../lib/security';
 
 const router = Router();
 
-const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // Increased from 5 to 100 to prevent 429 errors during testing
-    message: { error: 'กรุณารอสักครู่ (15 นาที) ก่อนพยายามล็อกอินใหม่อีกครั้ง เนื่องจากมีการเข้าสู่ระบบผิดพลาดหลายครั้ง' },
-    standardHeaders: true,
-    legacyHeaders: false,
+// 20 failed logins per IP per 15 minutes (successful logins are not counted);
+// each username also locks for 15 minutes after 5 wrong passwords (auth.controller).
+const loginLimiter = limiter({
+    windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true,
+    message: 'เข้าสู่ระบบผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่',
 });
 
 router.post('/login', loginLimiter, login);

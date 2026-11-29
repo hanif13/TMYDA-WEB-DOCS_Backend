@@ -14,7 +14,7 @@ import { typeId } from '../lib/pdf/templates';
 
 const fail = (res: Response, err: unknown, msg: string) => {
     console.error(msg, err);
-    return res.status(500).json({ error: msg, details: err instanceof Error ? err.message : undefined });
+    return res.status(500).json({ error: msg });
 };
 const can = (req: AuthRequest, perm: string) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], perm);
 const isAdmin = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';

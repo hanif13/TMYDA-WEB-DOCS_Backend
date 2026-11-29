@@ -2,30 +2,33 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { staffLockedFor, staffLoginFailed, staffLoginSucceeded } from '../lib/security';
+
+// compared against when the username does not exist, so both cases take the same time
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-0', 10);
 
 export const login = async (req: Request, res: Response) => {
     try {
         const { username, password } = req.body;
         const normalizedUsername = username?.trim();
 
-        if (!normalizedUsername || !password) {
+        if (!normalizedUsername || !password || typeof password !== 'string' || typeof normalizedUsername !== 'string') {
             return res.status(400).json({ error: 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน' });
         }
+        const lockedMinutes = staffLockedFor(normalizedUsername);
+        if (lockedMinutes) return res.status(429).json({ error: `บัญชีนี้ถูกล็อกชั่วคราวเพราะใส่รหัสผ่านผิดหลายครั้ง กรุณาลองใหม่ใน ${lockedMinutes} นาที` });
 
         const user = await prisma.user.findUnique({
             where: { username: normalizedUsername },
             include: { department: true, years: { include: { department: true }, orderBy: { thaiYear: 'desc' } } }
         });
 
-        if (!user) {
+        const isPasswordValid = await bcrypt.compare(password.slice(0, 128), user?.passwordHash ?? DUMMY_HASH);
+        if (!user || !isPasswordValid) {
+            staffLoginFailed(normalizedUsername);
             return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
         }
-
-        const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-        
-        if (!isPasswordValid) {
-            return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
-        }
+        staffLoginSucceeded(normalizedUsername);
 
         const secret = process.env.JWT_SECRET;
         if (!secret) {

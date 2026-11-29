@@ -32,13 +32,6 @@ type Membership = {
 } & FeeLockRules;
 const membership = async () => (await readSettings()).membership as Membership;
 
-function ageOn(birth: Date, now = new Date()) {
-    let age = now.getFullYear() - birth.getFullYear();
-    const m = now.getMonth() - birth.getMonth();
-    if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
-    return age;
-}
-
 /**
  * The membership application (ใบสมัครสมาชิกฉบับเต็ม + ค่าบำรุง) against the current conditions.
  * Returns the register record (Member) and the login account fields (SiteMember).
@@ -151,7 +144,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
             data: { status, emailVerifiedAt: now, submittedAt: now, ...(rules.autoApprove ? { reviewedAt: now, reviewedBy: 'อนุมัติอัตโนมัติ' } : {}) },
         });
         if (rules.autoApprove && updated.memberId) await prisma.member.update({ where: { id: updated.memberId }, data: { status: 'อนุมัติ' } });
-        if (rules.autoApprove) await mail.approved(updated, rules.approvedMessage);
+        if (rules.autoApprove) await mail.approved(updated, rules.approvedMessage, rules.feeGraceDays ?? 7);
         else await mail.received(updated);
         res.json({ status });
     } catch (e) { fail(res, e, 'ยืนยันอีเมลไม่สำเร็จ'); }
@@ -367,7 +360,7 @@ export const resubmit = async (req: MemberRequest, res: Response) => {
             where: { id: req.member!.id },
             data: { ...r.account, memberId, status, submittedAt: now, reviewNote: null, reviewedAt: rules.autoApprove ? now : null, reviewedBy: rules.autoApprove ? 'อนุมัติอัตโนมัติ' : null },
         });
-        if (rules.autoApprove) await mail.approved(m, rules.approvedMessage); else await mail.received(m);
+        if (rules.autoApprove) await mail.approved(m, rules.approvedMessage, rules.feeGraceDays ?? 7); else await mail.received(m);
         res.json(await view(m.id));
     } catch (e) { fail(res, e, 'ส่งใบสมัครไม่สำเร็จ'); }
 };

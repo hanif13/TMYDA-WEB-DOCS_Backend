@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import rateLimit from 'express-rate-limit';
+import { limiter } from '../lib/security';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import * as site from '../controllers/site.controller';
 import * as content from '../controllers/site-content.controller';
@@ -75,6 +75,6 @@ sitePublicRoutes.get('/categories', content.getCategories);
 sitePublicRoutes.get('/content/:type', content.publicContentList);
 sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
 // one visitor cannot inflate the counter: 60 counts / 10 min per IP
-sitePublicRoutes.post('/content/:type/:slug/view', rateLimit({ windowMs: 10 * 60_000, max: 60, standardHeaders: true, legacyHeaders: false }), content.countView);
+sitePublicRoutes.post('/content/:type/:slug/view', limiter({ windowMs: 10 * 60_000, max: 60 }), content.countView);
 sitePublicRoutes.get('/webboard/:board', content.publicThreads);
 sitePublicRoutes.get('/webboard/:board/:id', content.publicThreadDetail);

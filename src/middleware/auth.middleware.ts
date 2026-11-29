@@ -108,6 +108,16 @@ export const authorizeSuperAdmin = async (req: AuthRequest, res: Response, next:
     next();
 };
 
+/** Passes when the user holds any one of these permissions (or is SUPER_ADMIN). */
+export const authorizeAnyPermission = (permissions: string[]) => {
+    return async (req: AuthRequest, res: Response, next: NextFunction) => {
+        const user = req.user;
+        if (!user) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบก่อน' });
+        if (user.role === 'SUPER_ADMIN' || permissions.some(p => checkPermission(user.permissions, p))) return next();
+        return res.status(403).json({ error: `คุณไม่มีสิทธิ์ในการดำเนินการนี้ (${permissions.join(' / ')})` });
+    };
+};
+
 // Granular permission check — checks user.permissions array
 export const authorizePermission = (permission: string) => {
     return async (req: AuthRequest, res: Response, next: NextFunction) => {

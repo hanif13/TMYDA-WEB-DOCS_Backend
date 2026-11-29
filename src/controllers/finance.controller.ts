@@ -77,10 +77,9 @@ export const createTransaction = async (req: AuthRequest, res: Response) => {
     } catch (error: any) {
         console.error("Error creating transaction (FULL DETAIL):", {
             message: error.message,
-            stack: error.stack,
-            body: req.body
+            stack: error.stack
         });
-        return res.status(500).json({ error: "Failed to create transaction", detail: error.message });
+        return res.status(500).json({ error: "Failed to create transaction" });
     }
 };
 
@@ -214,6 +213,6 @@ export const updateTransaction = async (req: AuthRequest, res: Response) => {
             message: error.message,
             stack: error.stack
         });
-        return res.status(500).json({ error: "Failed to update transaction", detail: error.message });
+        return res.status(500).json({ error: "Failed to update transaction" });
     }
 };

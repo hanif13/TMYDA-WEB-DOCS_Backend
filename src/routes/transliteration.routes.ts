@@ -1,5 +1,8 @@
 import { Router } from 'express';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
+
+// the page (and its editing) is for people with the transliteration permission
+const perm = authorizePermission('transliteration.view') as any;
 import {
     getTransliterations,
     getCategories,
@@ -15,10 +18,10 @@ const router = Router();
 // Public routes (authenticated)
 router.get('/', authenticateToken, getTransliterations);
 router.get('/categories', authenticateToken, getCategories);
-router.post('/', authenticateToken, createTransliteration);
-router.post('/bulk', authenticateToken, bulkCreateTransliterations);
-router.patch('/:id', authenticateToken, updateTransliteration);
-router.delete('/bulk', authenticateToken, bulkDeleteTransliterations);
-router.delete('/:id', authenticateToken, deleteTransliteration);
+router.post('/', authenticateToken, perm, createTransliteration);
+router.post('/bulk', authenticateToken, perm, bulkCreateTransliterations);
+router.patch('/:id', authenticateToken, perm, updateTransliteration);
+router.delete('/bulk', authenticateToken, perm, bulkDeleteTransliterations);
+router.delete('/:id', authenticateToken, perm, deleteTransliteration);
 
 export default router;

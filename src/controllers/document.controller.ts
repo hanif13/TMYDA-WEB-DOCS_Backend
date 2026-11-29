@@ -193,7 +193,7 @@ export const createDocument = async (req: AuthRequest, res: Response) => {
             prismaCode: error.code,
             prismaMeta: error.meta
         });
-        return res.status(500).json({ error: "Failed to create document", detail: error.message });
+        return res.status(500).json({ error: "Failed to create document" });
     }
 };
 

@@ -47,7 +47,7 @@ router.post('/', authenticateToken as any, upload.array('files', 15), async (req
         res.json({ urls });
     } catch (error: any) {
         console.error('Upload Error:', error);
-        res.status(500).json({ error: 'เกิดข้อผิดพลาดในการอัปโหลด', message: error.message });
+        res.status(500).json({ error: 'เกิดข้อผิดพลาดในการอัปโหลด' });
     }
 });
 

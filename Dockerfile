@@ -8,10 +8,9 @@ RUN apt-get update && apt-get install -y openssl python3 build-essential
 
 WORKDIR /app
 
-# Copy package files + Prisma config
+# Copy package files + Prisma schema
 COPY package.json package-lock.json ./
 COPY prisma ./prisma/
-COPY prisma.config.ts ./
 
 # Install ALL dependencies (including devDependencies for build)
 RUN npm ci
@@ -42,7 +41,6 @@ ENV NODE_ENV=production
 # Copy package files and install production deps only
 COPY package.json package-lock.json ./
 COPY prisma ./prisma/
-COPY prisma.config.ts ./
 RUN npm ci --omit=dev
 
 # Generate Prisma client in production image

@@ -1,8 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import path from 'path';
 import bcrypt from 'bcryptjs';
 import { mail } from '../lib/site-mail';
 import { readSettings } from './site.controller';
@@ -11,119 +9,6 @@ import { removeFiles, signedDownloadUrl } from '../lib/file-storage';
 
 const accountSelect = { select: { id: true, email: true, status: true, lastLoginAt: true, mustChangePassword: true, emailVerifiedAt: true } };
 
-// ─── PUBLIC: Register a new member (No Auth Required) ─────────
-export const registerMember = async (req: Request, res: Response) => {
-    try {
-        const {
-            // 1. ข้อมูลส่วนตัว
-            fullName,
-            nickname,
-            birthDate,
-            age,
-            bloodType,
-            // 2. ข้อมูลติดต่อ
-            address,
-            phoneNumber,
-            email,
-            facebook,
-            lineId,
-            emergencyContact,
-            // 3. การศึกษา
-            education,
-            institution,
-            fieldOfStudy,
-            // 4. อาชีพ/ข้อมูลครอบครัว
-            occupation,
-            workplace,
-            workProvince,
-            maritalStatus,
-            childrenBoys,
-            childrenGirls,
-            childrenAges,
-            // 5. ความเกี่ยวข้องกับกลุ่มองค์กร
-            knowFrom,
-            activities,
-            // 6. ข้อมูลเพิ่มเติม
-            skills,
-            interests
-        } = req.body;
-
-        // Validate required fields
-        if (!fullName || !phoneNumber) {
-            return res.status(400).json({ 
-                error: 'กรุณากรอกข้อมูลที่จำเป็น (ชื่อ-สกุล, เบอร์โทร)' 
-            });
-        }
-
-        // Parse activities if it's a string (from FormData)
-        let parsedActivities = activities;
-        if (typeof activities === 'string') {
-            try {
-                parsedActivities = JSON.parse(activities);
-            } catch {
-                parsedActivities = null;
-            }
-        }
-
-        // Handle photo upload to Supabase Storage
-        let photoUrl: string | null = null;
-        const file = (req as any).file as Express.Multer.File | undefined;
-        if (file) {
-            const ext = path.extname(file.originalname);
-            const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-            const fileName = `member-${uniqueSuffix}${ext}`;
-
-            try {
-                photoUrl = await uploadFile(`members/${fileName}`, file.buffer, file.mimetype);
-            } catch (error) {
-                console.error('Upload error for member photo:', error);
-                // Don't fail the whole registration, just skip the photo
-            }
-        }
-
-        const member = await prisma.member.create({
-            data: {
-                fullName,
-                nickname: nickname || null,
-                birthDate: birthDate ? new Date(birthDate) : null,
-                age: age ? parseInt(age) : null,
-                bloodType: bloodType || null,
-                address: address || null,
-                phoneNumber,
-                email: email || null,
-                facebook: facebook || null,
-                lineId: lineId || null,
-                emergencyContact: emergencyContact || null,
-                education: education || null,
-                institution: institution || null,
-                fieldOfStudy: fieldOfStudy || null,
-                occupation: occupation || null,
-                workplace: workplace || null,
-                workProvince: workProvince || null,
-                maritalStatus: maritalStatus || null,
-                childrenBoys: childrenBoys != null ? parseInt(childrenBoys) : null,
-                childrenGirls: childrenGirls != null ? parseInt(childrenGirls) : null,
-                childrenAges: childrenAges || null,
-                knowFrom: knowFrom || null,
-                activities: parsedActivities || null,
-                skills: skills || null,
-                interests: interests || null,
-                photoUrl,
-                status: 'รอตรวจสอบ'
-            }
-        });
-
-        return res.status(201).json({ 
-            message: 'สมัครสมาชิกสำเร็จ',
-            member 
-        });
-    } catch (error) {
-        console.error('Error registering member:', error);
-        return res.status(500).json({ error: 'เกิดข้อผิดพลาดในการสมัครสมาชิก' });
-    }
-};
-
-// ─── PROTECTED: Get all members with search, filter, pagination ─────
 export const getMembers = async (req: Request, res: Response) => {
     try {
         const { 
@@ -257,7 +142,7 @@ export const updateMemberStatus = async (req: Request, res: Response) => {
             const who = (req as any).user?.name || (req as any).user?.username || null;
             if (status === 'อนุมัติ' && acc.status !== 'approved' && acc.status !== 'suspended') { // pending, rejected or cancelled
                 const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'approved', reviewedAt: new Date(), reviewedBy: who, reviewNote: null } });
-                await mail.approved(m, ((await readSettings()).membership as any)?.approvedMessage ?? '');
+                { const r = ((await readSettings()).membership as any) || {}; await mail.approved(m, r.approvedMessage ?? '', r.feeGraceDays ?? 7); }
             } else if (status === 'ไม่อนุมัติ' && acc.status !== 'rejected') {
                 const m = await prisma.siteMember.update({ where: { id: acc.id }, data: { status: 'rejected', reviewedAt: new Date(), reviewedBy: who, reviewNote: note || null } });
                 await mail.rejected(m, note || '');
