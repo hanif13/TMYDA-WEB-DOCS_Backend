@@ -2,11 +2,14 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
 import { yearFor } from '../lib/year-access';
+import { reconcileSubDepts } from '../lib/structure';
 
 export const getDepartments = async (req: Request, res: Response) => {
     try {
         const { year, scope } = req.query;
         let where: any = {};
+        // units switched off for a year drop out of every picker/filter (admin screens can ask for them)
+        if (req.query.includeInactive !== 'true') where.isActive = true;
         
         if (scope === 'committee') {
             // Committee scope: only return departments for the exact year
@@ -76,7 +79,8 @@ export const createDepartment = async (req: AuthRequest, res: Response) => {
             }
         });
         
-        return res.status(200).json(department);
+        if (Array.isArray(subDepts) && subDepts.length) await reconcileSubDepts(department.id, subDepts);
+        return res.status(200).json(await prisma.department.findUnique({ where: { id: department.id } }) ?? department);
     } catch (error) {
         console.error("Error creating department:", error);
         return res.status(500).json({ error: "Failed to create department" });
@@ -91,12 +95,13 @@ export const updateDepartment = async (req: Request, res: Response) => {
             where: { id },
             data: {
                 name,
-                subDepts,
+                subDepts: undefined,
                 theme,
                 order: order !== undefined ? parseInt(order.toString()) : undefined
             }
         });
-        return res.json(department);
+        if (Array.isArray(subDepts)) await reconcileSubDepts(id, subDepts);
+        return res.json(await prisma.department.findUnique({ where: { id } }) ?? department);
     } catch (error) {
         console.error("Error updating department:", error);
         return res.status(500).json({ error: "Failed to update department" });

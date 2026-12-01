@@ -7,6 +7,20 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// หน่วยงานย่อย (ชั้นที่ 2) ภายใต้หน่วยงานหลักของปีนั้น; Department.subDepts keeps a mirror of the active names for older pages
+model SubDepartment {
+  id           String     @id @default(uuid())
+  name         String
+  departmentId String
+  order        Int        @default(0)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, name])
+}
+
 model User {
   id               String            @id @default(uuid())
   username         String            @unique
@@ -46,6 +60,8 @@ model Department {
   isCommitteeOnly        Boolean           @default(false)
   isHiddenInCommittee    Boolean           @default(false)
   hiddenInCommitteeYears Int[]             @default([])
+  isActive               Boolean           @default(true) // false = not used in this year's structure (data stays)
+  subDepartments         SubDepartment[]
   committeeMembers       CommitteeMember[]
   documents              Document[]
   events                 Event[]
