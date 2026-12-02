@@ -24,8 +24,8 @@ export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
             where.thaiYear = parseInt(year as string);
         }
 
-        // Privacy Fix: If not Admin/SuperAdmin, only show own requests
-        if (user && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+        // Only the super admin and document staff (documents.edit) see everyone's requests
+        if (user && user.role !== 'SUPER_ADMIN' && !hasPermission(user.permissions ?? [], 'documents.edit')) {
             where.requestedById = user.userId;
         }
 

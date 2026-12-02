@@ -57,7 +57,7 @@ export const login = async (req: Request, res: Response) => {
                 id: user.id,
                 username: user.username,
                 name: user.name,
-                role: isSuper ? 'SUPER_ADMIN' : (latest?.role ?? 'VIEWER'),
+                role: isSuper ? 'SUPER_ADMIN' : 'USER',
                 permissions: isSuper ? user.permissions : (latest?.permissions ?? []),
                 department: isSuper ? user.department?.name : latest?.department?.name,
                 subDepartment: isSuper ? user.subDepartment : latest?.subDepartment,

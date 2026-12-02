@@ -23,6 +23,7 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
             { key: 'committee.edit', label: 'คณะกรรมการ — แก้ไข', type: 'edit' },
             { key: 'transliteration.view', label: 'คำทับศัพท์ — ดู', type: 'view' },
             { key: 'calendar.view', label: 'ปฏิทินกิจกรรม — ดู', type: 'view' },
+            { key: 'calendar.edit', label: 'ปฏิทินกิจกรรม — เพิ่ม/แก้ไขกิจกรรม', type: 'edit' },
         ],
     },
     {
@@ -82,8 +83,7 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
     {
         groupLabel: 'ระบบ',
         permissions: [
-            { key: 'users.view', label: 'ผู้ใช้งาน — ดู', type: 'view' },
-            { key: 'users.edit', label: 'ผู้ใช้งาน — จัดการ', type: 'edit' },
+            { key: 'users.view', label: 'ผู้ใช้งาน — ดูรายชื่อ (การเพิ่ม/แก้ไขผู้ใช้และสิทธิ์ทำได้เฉพาะผู้ดูแลระบบ)', type: 'view' },
             { key: 'settings.view', label: 'ตั้งค่า — ดู', type: 'view' },
             { key: 'settings.edit', label: 'ตั้งค่า — แก้ไข', type: 'edit' },
             { key: 'activity_logs.view', label: 'ประวัติการใช้งาน — ดู', type: 'view' },
@@ -94,52 +94,40 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
 // ═══ All permission keys (flat list) ═══
 export const ALL_PERMISSION_KEYS: string[] = PERMISSION_CATALOG.flatMap(g => g.permissions.map(p => p.key));
 
-// ═══ Role Presets ═══
-export const ROLE_PRESETS: Record<string, string[]> = {
-    SUPER_ADMIN: [...ALL_PERMISSION_KEYS], // All permissions
-    ADMIN: [
-        'dashboard.view',
-        'completed_projects.view',
-        'committee.view', 'committee.edit',
-        'transliteration.view',
-        'calendar.view',
-        'documents.view', 'documents.edit',
-        'registry.view', 'registry.edit',
-        'annual_projects.view', 'annual_projects.edit',
-        'projects.view', 'projects.edit',
-        'income_expense.view', // View only
-        'members.view', 'members.edit',
-        'website.view', 'website.edit',
-        'site_members.view', 'site_members.edit',
-    ],
-    FINANCE: [
-        'dashboard.view',
-        'completed_projects.view',
-        'committee.view',
-        'transliteration.view',
-        'calendar.view',
-        'documents.view',
-        'registry.view',
-        'annual_projects.view',
-        'projects.view',
-        'income_expense.view', 'income_expense.edit',
-    ],
-    VIEWER: [
-        'dashboard.view',
-        'completed_projects.view',
-        'committee.view',
-        'transliteration.view',
-        'calendar.view',
-        'documents.view',
-        'registry.view',
-        'annual_projects.view',
-        'projects.view',
-    ],
+// ═══ Roles ═══
+// Two roles only. SUPER_ADMIN manages the whole system (users, permissions, years, structure,
+// approval set-up). USER can do exactly what the super admin ticked for them, per working year.
+// Older role values (ADMIN, FINANCE, VIEWER) still in the database are read as USER.
+export const ROLES = ['SUPER_ADMIN', 'USER'] as const;
+export const ROLE_LABELS: Record<string, string> = { SUPER_ADMIN: 'ผู้ดูแลระบบ', USER: 'ผู้ใช้งาน' };
+export const normalizeRole = (role: unknown) => (role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'USER');
+
+// ═══ Permission presets ═══
+// Quick ways to tick a set of permissions when adding/editing someone; nothing is tied to them.
+const BASIC = ['dashboard.view', 'completed_projects.view', 'committee.view', 'transliteration.view', 'calendar.view', 'documents.view', 'registry.view', 'annual_projects.view', 'projects.view'];
+export const PERMISSION_PRESETS: Record<string, { label: string; permissions: string[] }> = {
+    basic: { label: 'พื้นฐาน — ดูข้อมูลและขอเอกสาร', permissions: BASIC },
+    staff: {
+        label: 'เจ้าหน้าที่ — งานเอกสาร โครงการ กรรมการ สมาชิก เว็บไซต์',
+        permissions: [...BASIC, 'committee.edit', 'calendar.edit', 'documents.edit', 'registry.edit', 'annual_projects.edit', 'projects.edit', 'income_expense.view', 'members.view', 'members.edit', 'website.view', 'website.edit', 'site_members.view', 'site_members.edit'],
+    },
+    finance: { label: 'การเงิน — รายรับ-รายจ่าย และขั้นการเงิน', permissions: [...BASIC, 'income_expense.view', 'income_expense.edit', 'approve.finance'] },
+    media: { label: 'สื่อประชาสัมพันธ์ — ส่งและตรวจงานสื่อ', permissions: [...BASIC, 'media.submit', 'media.review'] },
+    website: { label: 'เว็บไซต์ — ข่าว ประกาศ และสมาชิกเว็บไซต์', permissions: [...BASIC, 'website.view', 'website.edit', 'site_members.view', 'site_members.edit'] },
 };
+
+/** Permissions of the old roles (only to read old data / old CSV files). */
+const LEGACY_ROLE_PERMISSIONS: Record<string, string[]> = {
+    ADMIN: PERMISSION_PRESETS.staff.permissions.filter(p => p !== 'calendar.edit'),
+    FINANCE: PERMISSION_PRESETS.finance.permissions.filter(p => p !== 'approve.finance'),
+    VIEWER: BASIC,
+};
+/** Kept for older callers: SUPER_ADMIN → everything; anything else → the old role's set or "พื้นฐาน". */
+export const ROLE_PRESETS: Record<string, string[]> = { SUPER_ADMIN: [...ALL_PERMISSION_KEYS], USER: BASIC, ...LEGACY_ROLE_PERMISSIONS };
 
 // ═══ Helper Functions ═══
 export function getDefaultPermissions(role: string): string[] {
-    return ROLE_PRESETS[role] || ROLE_PRESETS.VIEWER;
+    return ROLE_PRESETS[role] || BASIC;
 }
 
 export function hasPermission(userPermissions: string[], permission: string): boolean {

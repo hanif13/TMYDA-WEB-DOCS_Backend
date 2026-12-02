@@ -76,29 +76,6 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
     }
 };
 
-// Allow SUPER_ADMIN and ADMIN (backward compatible)
-export const authorizeAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
-    const user = req.user;
-    // Backward compatible: check role OR granular permissions
-    if (user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN') {
-        return next();
-    }
-    return res.status(403).json({ error: 'คุณไม่มีสิทธิ์ในการดำเนินการนี้ (Admin Only)' });
-};
-
-// Allow SUPER_ADMIN and FINANCE for finance write operations
-export const authorizeFinance = async (req: AuthRequest, res: Response, next: NextFunction) => {
-    const user = req.user;
-    if (user?.role === 'FINANCE' || user?.role === 'SUPER_ADMIN') {
-        return next();
-    }
-    // Also check granular permission
-    if (user?.permissions && checkPermission(user.permissions, 'income_expense.edit')) {
-        return next();
-    }
-    return res.status(403).json({ error: 'คุณไม่มีสิทธิ์ในการดำเนินการนี้ (Finance Only)' });
-};
-
 // Allow SUPER_ADMIN only
 export const authorizeSuperAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
     const user = req.user;

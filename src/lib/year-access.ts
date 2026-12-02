@@ -60,7 +60,7 @@ export async function applyYear(req: AuthRequest, res: Response, user: { id: str
     const perms = isSuper ? user.permissions : m ? (access === 'view' ? viewOnly(m.permissions) : m.permissions) : [];
     req.user = {
         ...req.user!,
-        role: isSuper ? 'SUPER_ADMIN' : (m?.role ?? 'VIEWER'),
+        role: isSuper ? 'SUPER_ADMIN' : 'USER',
         permissions: perms,
         year: Number.isFinite(year) ? year : 0,
         access,

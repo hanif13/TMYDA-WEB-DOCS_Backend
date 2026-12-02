@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import bcrypt from 'bcryptjs';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { parse } from 'csv-parse/sync';
-import { getDefaultPermissions, hasPermission, PERMISSION_CATALOG, ROLE_PRESETS } from '../config/permissions.config';
+import { getDefaultPermissions, hasPermission, normalizeRole, PERMISSION_CATALOG, PERMISSION_PRESETS, ROLE_LABELS, ROLE_PRESETS, ROLES } from '../config/permissions.config';
 import { yearsOf } from '../lib/year-access';
 import { passwordProblem } from '../lib/security';
 
@@ -17,24 +17,15 @@ function notGrantable(req: AuthRequest, perms: string[]): string[] {
     return perms.filter(p => !hasPermission(req.user!.permissions, p));
 }
 
-// Valid roles
-const VALID_ROLES = ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'VIEWER'];
 const MAX_SUPER_ADMINS = 3;
 
-// Role labels for display
-const ROLE_LABELS: Record<string, string> = {
-    SUPER_ADMIN: 'ผู้ดูแลระบบ',
-    ADMIN: 'ผู้ใช้งาน',
-    FINANCE: 'ผู้จัดการการเงิน',
-    VIEWER: 'ผู้ใช้ทั่วไป',
-};
 
 // ════════════════════════════════════════════════════════════
 // Users are shared (login, name, contact, signature); role, permissions, unit, position and
 // access level live per working year in UserYear. The fields role/permissions/department/
 // subDepartment/position in these endpoints always mean "in the working year (X-Year)".
 // ════════════════════════════════════════════════════════════
-const YEAR_ROLES = ['ADMIN', 'FINANCE', 'VIEWER'];
+// Two roles: SUPER_ADMIN (whole system) and USER (what the super admin ticked, per year).
 const isSuper = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN';
 
 /** Resolve a unit (id or name) to the department record of a given year. */
@@ -61,7 +52,7 @@ function asOfYear(u: UserWithYears, year: number, full: boolean) {
     const superAdmin = u.role === 'SUPER_ADMIN';
     const base = {
         id: u.id, name: u.name, username: u.username,
-        role: superAdmin ? 'SUPER_ADMIN' : (m?.role ?? 'VIEWER'),
+        role: superAdmin ? 'SUPER_ADMIN' : 'USER',
         department: m?.department ?? null,
         createdAt: u.createdAt,
     };
@@ -75,7 +66,7 @@ function asOfYear(u: UserWithYears, year: number, full: boolean) {
         access: superAdmin ? 'edit' : (m?.access ?? null),
         email: u.email, phoneNumber: u.phoneNumber, facebook: u.facebook,
         signatureUrl: u.signatureUrl,
-        years: u.years.map(y => ({ thaiYear: y.thaiYear, access: y.access, role: y.role, department: y.department?.name ?? null })),
+        years: u.years.map(y => ({ thaiYear: y.thaiYear, access: y.access, role: 'USER', department: y.department?.name ?? null })),
     };
 }
 
@@ -114,7 +105,7 @@ async function leaveYear(userId: string, year: number) {
 export const getUsers = async (req: AuthRequest, res: Response) => {
     try {
         const year = req.user!.year;
-        const full = isSuper(req) || hasPermission(req.user!.permissions, 'users.edit');
+        const full = isSuper(req) || hasPermission(req.user!.permissions, 'users.view');
         if (req.query.scope === 'all') {
             if (!full) return res.status(403).json({ error: 'ไม่มีสิทธิ์' });
             const all = await loadUsers({});
@@ -154,8 +145,7 @@ export const createUser = async (req: AuthRequest, res: Response) => {
     try {
         const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment, position, access } = req.body;
         const year = req.user!.year;
-        const targetRole = role || 'VIEWER';
-        if (![...YEAR_ROLES, 'SUPER_ADMIN'].includes(targetRole)) return res.status(400).json({ error: `Role ไม่ถูกต้อง กรุณาระบุ: ${VALID_ROLES.join(', ')}` });
+        const targetRole = normalizeRole(role);
         if (targetRole === 'SUPER_ADMIN') {
             if (!isSuper(req)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่ตั้งผู้ดูแลระบบได้' });
             if ((await prisma.user.count({ where: { role: 'SUPER_ADMIN' } })) >= MAX_SUPER_ADMINS) return res.status(400).json({ error: `ไม่สามารถสร้างผู้ดูแลระบบได้มากกว่า ${MAX_SUPER_ADMINS} คน` });
@@ -196,7 +186,8 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
         const { user: target, ok } = await targetInMyYear(req, id);
         if (!target) return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
         if (!ok) return res.status(403).json({ error: `ผู้ใช้นี้ไม่ได้อยู่ในปี ${year}` });
-        const { username, password, role, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment, position, access } = req.body;
+        const { username, password, role: rawRole, permissions, name, department, departmentId: bodyDeptId, email, phoneNumber, facebook, subDepartment, position, access } = req.body;
+        const role = rawRole ? normalizeRole(rawRole) : undefined;
 
         const account: any = {};
         if (username) account.username = username;
@@ -214,13 +205,12 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ error: 'แก้ไขระดับสิทธิ์ของตัวเองไม่ได้ กรุณาให้ผู้ดูแลระบบดำเนินการ' });
         }
         {
-            const wanted = Array.isArray(permissions) ? permissions.map(String) : role && role !== 'SUPER_ADMIN' ? getDefaultPermissions(role) : [];
+            const wanted = Array.isArray(permissions) ? permissions.map(String) : [];
             const extra = notGrantable(req, wanted);
             if (extra.length) return res.status(403).json({ error: `คุณให้สิทธิ์ที่ตัวเองไม่มีไม่ได้: ${extra.join(', ')}` });
         }
 
         if (role) {
-            if (![...YEAR_ROLES, 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Role ไม่ถูกต้อง' });
             const toSuper = role === 'SUPER_ADMIN', wasSuper = target.role === 'SUPER_ADMIN';
             if ((toSuper || wasSuper) && toSuper !== wasSuper) {
                 if (!isSuper(req)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลระบบเท่านั้นที่เปลี่ยนสถานะผู้ดูแลระบบได้' });
@@ -231,9 +221,10 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
         }
 
         const yearData: any = {};
-        if (role && role !== 'SUPER_ADMIN') yearData.role = role;
+        if (role === 'USER') yearData.role = 'USER';
         if (Array.isArray(permissions)) yearData.permissions = permissions.map(String);
-        else if (role && role !== 'SUPER_ADMIN') yearData.permissions = getDefaultPermissions(role);
+        // a super admin becoming a user starts from "พื้นฐาน" unless permissions were ticked
+        else if (role === 'USER' && target.role === 'SUPER_ADMIN') yearData.permissions = getDefaultPermissions('USER');
         if (bodyDeptId !== undefined || department !== undefined) yearData.departmentId = (await deptInYear(bodyDeptId || department, year))?.id ?? null;
         if (subDepartment !== undefined) yearData.subDepartment = subDepartment || null;
         if (position !== undefined) yearData.position = typeof position === 'string' ? position.trim().slice(0, 200) || null : null;
@@ -247,7 +238,7 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
             if (Object.keys(yearData).length && (account.role ?? target.role) !== 'SUPER_ADMIN') {
                 await tx.userYear.upsert({
                     where: { userId_thaiYear: { userId: id, thaiYear: year } },
-                    create: { userId: id, thaiYear: year, role: yearData.role ?? 'VIEWER', permissions: yearData.permissions ?? getDefaultPermissions('VIEWER'), ...yearData },
+                    create: { userId: id, thaiYear: year, role: 'USER', permissions: yearData.permissions ?? getDefaultPermissions('USER'), ...yearData },
                     update: yearData,
                 });
             }
@@ -408,7 +399,7 @@ export const setUserYear = async (req: AuthRequest, res: Response) => {
             await prisma.userYear.create({
                 data: {
                     userId: id, thaiYear: year, access,
-                    role: src?.role ?? 'VIEWER', permissions: src?.permissions ?? getDefaultPermissions('VIEWER'),
+                    role: 'USER', permissions: src?.permissions ?? getDefaultPermissions('USER'),
                     departmentId: dept?.id ?? null, subDepartment: src?.subDepartment ?? null, position: src?.position ?? null,
                 },
             });
@@ -447,16 +438,13 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
             trim: true
         });
 
-        const ROLE_MAP: Record<string, string> = {
-            'ผู้ดูแลระบบ': 'SUPER_ADMIN',
-            'ผู้ใช้งาน': 'ADMIN',
-            'ผู้จัดการการเงิน': 'FINANCE',
-            'ผู้ใช้ทั่วไป': 'VIEWER',
-            // English mapping just in case
-            'SUPER_ADMIN': 'SUPER_ADMIN',
-            'ADMIN': 'ADMIN',
-            'FINANCE': 'FINANCE',
-            'VIEWER': 'VIEWER'
+        // role column: ผู้ดูแลระบบ / SUPER_ADMIN, or a permission set for a ผู้ใช้งาน (old role names still work)
+        const ROLE_MAP: Record<string, { role: string; preset: string }> = {
+            'ผู้ดูแลระบบ': { role: 'SUPER_ADMIN', preset: 'SUPER_ADMIN' }, SUPER_ADMIN: { role: 'SUPER_ADMIN', preset: 'SUPER_ADMIN' },
+            'ผู้ใช้งาน': { role: 'USER', preset: 'USER' }, USER: { role: 'USER', preset: 'USER' },
+            'เจ้าหน้าที่': { role: 'USER', preset: 'ADMIN' }, ADMIN: { role: 'USER', preset: 'ADMIN' },
+            'ผู้จัดการการเงิน': { role: 'USER', preset: 'FINANCE' }, 'การเงิน': { role: 'USER', preset: 'FINANCE' }, FINANCE: { role: 'USER', preset: 'FINANCE' },
+            'ผู้ใช้ทั่วไป': { role: 'USER', preset: 'VIEWER' }, VIEWER: { role: 'USER', preset: 'VIEWER' },
         };
 
         const results = {
@@ -485,7 +473,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                 const name = record.name || record['ชื่อ'];
                 const deptName = record.department || record['หน่วยงาน'];
                 const subDeptName = record.subDepartment || record['สังกัด'];
-                const roleInput = record.role || record['ระดับสิทธิ์'] || 'ผู้ใช้ทั่วไป';
+                const roleInput = record.role || record['ระดับสิทธิ์'] || 'ผู้ใช้งาน';
 
                 if (!username) {
                     results.failed++;
@@ -493,7 +481,8 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                     continue;
                 }
 
-                const targetRole = ROLE_MAP[roleInput] || 'VIEWER';
+                const mapped = ROLE_MAP[roleInput] ?? { role: 'USER', preset: 'USER' };
+                const targetRole = mapped.role;
 
                 // Resolve department
                 let deptId = null;
@@ -510,7 +499,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                     if (pwErr) { results.failed++; results.errors.push({ row: index + 2, error: pwErr }); continue; }
                 }
                 const passwordHash = password ? await bcrypt.hash(password, 10) : null;
-                const permissions = getDefaultPermissions(targetRole);
+                const permissions = getDefaultPermissions(mapped.preset);
                 const extraPerms = notGrantable(req, permissions);
                 if (extraPerms.length) { results.failed++; results.errors.push({ row: index + 2, error: `ให้สิทธิ์ที่ตัวเองไม่มีไม่ได้ (${roleInput})` }); continue; }
 
@@ -582,7 +571,9 @@ export const getPermissionsCatalog = async (_req: Request, res: Response) => {
     try {
         return res.json({
             catalog: PERMISSION_CATALOG,
-            rolePresets: ROLE_PRESETS,
+            roles: ROLES.map(r => ({ role: r, label: ROLE_LABELS[r] })),
+            presets: PERMISSION_PRESETS,
+            rolePresets: ROLE_PRESETS, // older clients
         });
     } catch (error) {
         console.error('Error fetching permissions catalog:', error);

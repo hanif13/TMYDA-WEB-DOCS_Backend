@@ -4,7 +4,7 @@ import {
     updateUser, changePassword, getProfile, updateMe,
     bulkUploadUsers, getPermissionsCatalog, setUserYear, removeUserYear
 } from '../controllers/user.controller';
-import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
+import { authenticateToken, authorizePermission, authorizeSuperAdmin } from '../middleware/auth.middleware';
 import multer from 'multer';
 import { listSigners, uploadMySignature } from '../controllers/docflow.controller';
 
@@ -23,13 +23,13 @@ router.get('/signers', authenticateToken as any, listSigners);
 
 // Admin routes (GET for users.view, others for users.edit)
 router.get('/', authenticateToken as any, authorizePermission('users.view') as any, getUsers);
-router.post('/', authenticateToken as any, authorizePermission('users.edit') as any, createUser);
-router.post('/upload', authenticateToken as any, authorizePermission('users.edit') as any, upload.single('file'), bulkUploadUsers);
-router.put('/:id', authenticateToken as any, authorizePermission('users.edit') as any, updateUser);
-router.delete('/:id', authenticateToken as any, authorizePermission('users.edit') as any, deleteUser);
+router.post('/', authenticateToken as any, authorizeSuperAdmin as any, createUser);
+router.post('/upload', authenticateToken as any, authorizeSuperAdmin as any, upload.single('file'), bulkUploadUsers);
+router.put('/:id', authenticateToken as any, authorizeSuperAdmin as any, updateUser);
+router.delete('/:id', authenticateToken as any, authorizeSuperAdmin as any, deleteUser);
 // Year access (rights checked against the target year inside the controller)
-router.put('/:id/years/:year', authenticateToken as any, setUserYear);
-router.delete('/:id/years/:year', authenticateToken as any, removeUserYear);
-router.patch('/:id/permissions', authenticateToken as any, authorizePermission('users.edit') as any, updatePermissions);
+router.put('/:id/years/:year', authenticateToken as any, authorizeSuperAdmin as any, setUserYear);
+router.delete('/:id/years/:year', authenticateToken as any, authorizeSuperAdmin as any, removeUserYear);
+router.patch('/:id/permissions', authenticateToken as any, authorizeSuperAdmin as any, updatePermissions);
 
 export default router;

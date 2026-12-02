@@ -18,7 +18,8 @@ const fail = (res: Response, err: unknown, msg: string) => {
     return res.status(500).json({ error: msg });
 };
 const can = (req: AuthRequest, perm: string) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], perm);
-const isAdmin = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+/** The super admin, or document staff (documents.edit). */
+const isAdmin = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], 'documents.edit');
 
 function sendPdf(res: Response, pdf: Buffer, name: string) {
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}.pdf`, 'Cache-Control': 'no-store' });
