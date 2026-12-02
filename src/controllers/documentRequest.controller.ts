@@ -1,3 +1,4 @@
+import { unknownNameMessage, unknownUserNames } from '../lib/user-directory';
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
@@ -44,10 +45,22 @@ export const getDocumentRequests = async (req: AuthRequest, res: Response) => {
     }
 };
 
+/** The project leader of a request must be a system user (an unchanged old typed name may stay). */
+async function leaderProblem(fields: any, beforeFields: any): Promise<string | null> {
+    const leader = typeof fields?.leaderName === 'string' ? fields.leaderName.trim() : '';
+    if (!leader) return null;
+    const previous = typeof beforeFields?.leaderName === 'string' ? beforeFields.leaderName.trim() : '';
+    if (leader === previous) return null;
+    const unknown = await unknownUserNames([leader]);
+    return unknown.length ? unknownNameMessage(unknown) : null;
+}
+
 export const createDocumentRequest = async (req: AuthRequest, res: Response) => {
     try {
         const { requestType, department, requestedBy, fields, thaiYear } = req.body;
         const user = req.user;
+        const badLeader = await leaderProblem(fields, null);
+        if (badLeader) return res.status(400).json({ error: badLeader });
         
         const newRequest = await prisma.documentRequest.create({
             data: {
@@ -82,6 +95,8 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
         const before = fields
             ? await prisma.documentRequest.findUnique({ where: { id }, select: { fields: true } })
             : null;
+        const badLeader = await leaderProblem(fields, before?.fields);
+        if (badLeader) return res.status(400).json({ error: badLeader });
 
         const updatedRequest = await prisma.documentRequest.update({
             where: { id: id as string },

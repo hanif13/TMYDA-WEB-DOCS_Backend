@@ -5,6 +5,7 @@ import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { syncAnnualPlanTotalUsed } from '../utils/budget.sync';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { hasPermission } from '../config/permissions.config';
+import { unknownNameMessage, unknownUserNames } from '../lib/user-directory';
 
 const isSuper = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN';
 /** Plans outside the working year are invisible to everyone but SUPER_ADMIN. */
@@ -66,6 +67,9 @@ export const createProject = async (req: AuthRequest, res: Response) => {
     try {
         const { name, departmentId, subDepartment, projectType, lead, budget, quarter, annualPlanId, months, isUnplanned, projectNumber, announcementDoc } = req.body;
         if (!(await planInMyYear(req, String(annualPlanId)))) return res.status(403).json({ error: 'เพิ่มโครงการได้เฉพาะในปีทำงานของคุณ' });
+        if (!String(lead ?? '').trim()) return res.status(400).json({ error: 'กรุณาเลือกผู้รับผิดชอบ' });
+        const unknownLead = await unknownUserNames([lead]);
+        if (unknownLead.length) return res.status(400).json({ error: unknownNameMessage(unknownLead) });
         
         const newProject = await prisma.project.create({
             data: {
@@ -73,7 +77,7 @@ export const createProject = async (req: AuthRequest, res: Response) => {
                 departmentId,
                 subDepartment,
                 projectType,
-                lead,
+                lead: String(lead).trim(),
                 budget: Number(budget),
                 quarter: Number(quarter),
                 annualPlanId,
@@ -169,6 +173,15 @@ export const updateProject = async (req: Request, res: Response) => {
         const projectNumber = data.projectNumber;
         const announcementDoc = data.announcementDoc;
         
+        // a new or changed lead must be a system user; an old typed name may stay as it is
+        if (lead !== undefined && String(lead).trim()) {
+            const current = await prisma.project.findUnique({ where: { id }, select: { lead: true } });
+            if (current && current.lead.trim() !== String(lead).trim()) {
+                const unknownLead = await unknownUserNames([lead]);
+                if (unknownLead.length) return res.status(400).json({ error: unknownNameMessage(unknownLead) });
+            }
+        }
+
         let months = data.months;
         if (typeof months === 'string') {
             try { months = JSON.parse(months); } catch (e) {}
@@ -362,6 +375,11 @@ export const createProjectBulk = async (req: AuthRequest, res: Response) => {
         }
         if (!(await planInMyYear(req, String(annualPlanId)))) return res.status(403).json({ error: 'เพิ่มโครงการได้เฉพาะในปีทำงานของคุณ' });
         
+        const missingLead = projects.filter((p: any) => !String(p?.lead ?? '').trim() || String(p.lead).trim() === '-').length;
+        if (missingLead) return res.status(400).json({ error: `มี ${missingLead} โครงการที่ยังไม่ระบุผู้รับผิดชอบ (ต้องเป็นชื่อผู้ใช้งานในระบบ)` });
+        const unknownLeads = await unknownUserNames(projects.map((p: any) => p?.lead));
+        if (unknownLeads.length) return res.status(400).json({ error: unknownNameMessage(unknownLeads) });
+
         let totalBudgetToAdd = 0;
         
         const mappedProjects = projects.map((p: any) => {
@@ -372,7 +390,7 @@ export const createProjectBulk = async (req: AuthRequest, res: Response) => {
                 departmentId: p.departmentId || "admin",
                 subDepartment: p.subDepartment || "",
                 projectType: p.projectType || "general",
-                lead: p.lead || "",
+                lead: String(p.lead).trim(),
                 budget,
                 quarter: Number(p.quarter) || 1,
                 annualPlanId,

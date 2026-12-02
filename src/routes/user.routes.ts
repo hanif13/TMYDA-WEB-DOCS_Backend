@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { 
     getUsers, createUser, updatePermissions, deleteUser, 
     updateUser, changePassword, getProfile, updateMe,
-    bulkUploadUsers, getPermissionsCatalog, setUserYear, removeUserYear
+    bulkUploadUsers, getPermissionsCatalog, setUserYear, removeUserYear, getUserDirectory
 } from '../controllers/user.controller';
 import { authenticateToken, authorizePermission, authorizeSuperAdmin } from '../middleware/auth.middleware';
 import multer from 'multer';
@@ -20,6 +20,7 @@ router.put('/me', authenticateToken as any, updateMe);
 router.put('/me/password', authenticateToken as any, changePassword);
 router.post('/me/signature', authenticateToken as any, multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } }).single('file'), uploadMySignature);
 router.get('/signers', authenticateToken as any, listSigners);
+router.get('/directory', authenticateToken as any, getUserDirectory);
 
 // Admin routes (GET for users.view, others for users.edit)
 router.get('/', authenticateToken as any, authorizePermission('users.view') as any, getUsers);

@@ -7,6 +7,7 @@ import { parse } from 'csv-parse/sync';
 import { getDefaultPermissions, hasPermission, normalizeRole, PERMISSION_CATALOG, PERMISSION_PRESETS, ROLE_LABELS, ROLE_PRESETS, ROLES } from '../config/permissions.config';
 import { yearsOf } from '../lib/year-access';
 import { passwordProblem } from '../lib/security';
+import { userDirectory } from '../lib/user-directory';
 
 /**
  * A non-super admin may only hand out permissions they hold themselves (in their working year),
@@ -578,5 +579,18 @@ export const getPermissionsCatalog = async (_req: Request, res: Response) => {
     } catch (error) {
         console.error('Error fetching permissions catalog:', error);
         return res.status(500).json({ error: 'Failed to fetch permissions catalog' });
+    }
+};
+
+// Names of system users for responsible-person pickers (any signed-in user).
+// ?year= sorts that year's people first and shows their position there; defaults to the working year.
+export const getUserDirectory = async (req: AuthRequest, res: Response) => {
+    try {
+        const y = parseInt(String(req.query.year ?? ''), 10);
+        const year = Number.isFinite(y) && y > 2400 && y < 2700 ? y : req.user!.year;
+        res.json(await userDirectory(year));
+    } catch (error) {
+        console.error('Error loading user directory:', error);
+        res.status(500).json({ error: 'โหลดรายชื่อผู้ใช้งานไม่สำเร็จ' });
     }
 };
