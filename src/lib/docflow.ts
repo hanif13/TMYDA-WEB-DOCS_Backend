@@ -13,7 +13,7 @@ import { renderPdf } from './pdf/render';
 import { buildDocument, typeId, DOC_TYPES, type Approval, type Person } from './pdf/templates';
 import { thaiYearNow } from './pdf/thai';
 import { personInYear } from './year-access';
-import { DEFAULT_TITLE, chainSteps, type StepRole } from './docflow-config';
+import { DEFAULT_TITLE, chainSteps, stepTitle, type StepRole } from './docflow-config';
 
 /** Types signed by one named person (the signer chosen in the form). */
 export const SIGNER_FLOW = new Set([
@@ -24,16 +24,7 @@ export const SIGNER_FLOW = new Set([
 // Approval chains (order, PDF box titles, which units may approve) are set per type by the
 // super admin — see lib/docflow-config.ts.
 
-/** Permission needed to act on each step. */
-export const ROLE_PERMISSION: Record<string, string> = {
-    signer: 'documents.sign',
-    unit_head: 'approve.unit_head',
-    secretary: 'approve.secretary',
-    finance: 'approve.finance',
-    office_director: 'approve.office_director',
-    director: 'approve.director',
-    transfer: 'approve.finance',
-};
+export { ROLE_PERMISSION } from './docflow-config';
 
 
 export const CATEGORY_BY_TYPE: Record<string, string> = {
@@ -54,7 +45,7 @@ export const CATEGORY_BY_TYPE: Record<string, string> = {
 };
 
 /** Roles of a type's approval chain, in order (null = not an approval chain). */
-export const chainOf = async (type: string) => (await chainSteps(typeId(type)))?.map(s => s.role) ?? null;
+export const chainOf = async (type: string, year: number) => (await chainSteps(typeId(type), year))?.map(s => s.key) ?? null;
 
 /**
  * Drop the sub-unit the form appends in brackets:
@@ -107,11 +98,13 @@ const personOf = (userId: string | null | undefined, year?: number): Promise<Per
  */
 async function chainParts(req: RequestRow) {
     const type = typeId(req.requestType);
-    const conf = await chainSteps(type);
+    const year = req.thaiYear || thaiYearNow();
+    const conf = await chainSteps(type, year);
     if (!conf) return { approvals: undefined as Approval[] | undefined, evidence: undefined as string[] | undefined, requester: undefined as Person | undefined };
     const steps = req.id === 'preview' ? [] : await prisma.approvalStep.findMany({ where: { requestId: req.id }, orderBy: { step: 'asc' } });
-    const roles = steps.length ? steps.map(s => s.role) : conf.map(s => s.role);
-    const title = (role: string) => conf.find(s => s.role === role)?.title ?? DEFAULT_TITLE[role as StepRole] ?? role;
+    const roles = steps.length ? steps.map(s => s.role) : conf.map(s => s.key);
+    const titles = new Map(await Promise.all(roles.map(async r => [r, conf.find(s => s.key === r)?.title ?? await stepTitle(type, year, r)] as const)));
+    const title = (role: string) => titles.get(role) ?? DEFAULT_TITLE[role as StepRole] ?? role;
     const done = (role: string) => steps.find(s => s.role === role && s.status === 'approved');
     const approvals: Approval[] = roles.filter(r => r !== 'transfer').map(role => {
         const s = done(role);
