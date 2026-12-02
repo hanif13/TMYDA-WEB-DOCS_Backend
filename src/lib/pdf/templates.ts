@@ -280,16 +280,42 @@ ${evidencePage(input.evidence)}`;
 }
 
 // ─── Project (ใบโครงการ) ─────────────────────────────────────
-/** กำหนดการ (time / activity / speaker / note) — its own page at the end of a project document. */
-function schedulePage(rows: unknown, projectName: unknown) {
-    const items = list(rows).filter((r: any) => r && [r.time, r.activity, r.speaker, r.note].some(v => String(v ?? '').trim()));
-    if (!items.length) return '';
+/** กำหนดการ — days of { date, rows: [{ start, end, activity, speaker, note }] } (or the earlier flat rows). */
+const TH_WEEKDAYS = ['วันอาทิตย์', 'วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์', 'วันเสาร์'];
+function scheduleDays(v: unknown): { date: string; rows: { time: string; activity: string; speaker: string; note: string }[] }[] {
+    const filled = (r: any) => [r?.activity, r?.speaker, r?.note].some(x => String(x ?? '').trim());
+    const t = (x: unknown) => String(x ?? '').replace(':', '.');
+    const days = list(v);
+    if (days.length && days.every((d: any) => d && Array.isArray(d.rows))) {
+        return days.map((d: any) => ({
+            date: typeof d.date === 'string' ? d.date : '',
+            rows: d.rows.filter(filled).map((r: any) => ({ time: r.start && r.end ? `${t(r.start)} – ${t(r.end)} น.` : '', activity: r.activity ?? '', speaker: r.speaker ?? '', note: r.note ?? '' })),
+        })).filter(d => d.rows.length);
+    }
+    const rows = days.filter(filled).map((r: any) => ({ time: String(r.time ?? ''), activity: r.activity ?? '', speaker: r.speaker ?? '', note: r.note ?? '' }));
+    return rows.length ? [{ date: '', rows }] : [];
+}
+function dayTitle(no: number, iso: string, many: boolean) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    const date = m ? `${TH_WEEKDAYS[new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay()]}ที่ ${thaiDate(iso)}` : '';
+    if (!many) return date;
+    return `วันที่ ${no}${date ? ` · ${date}` : ''}`;
+}
+/** Its own page at the end of a project document; nothing when no row is filled. */
+function schedulePage(value: unknown, projectName: unknown) {
+    const days = scheduleDays(value);
+    if (!days.length) return '';
+    const table = (rows: ReturnType<typeof scheduleDays>[number]['rows']) => `<table style="table-layout:fixed"><colgroup><col style="width:22%"><col><col style="width:23%"><col style="width:17%"></colgroup>
+<tr><th>เวลา</th><th>กิจกรรม</th><th>วิทยากร</th><th>หมายเหตุ</th></tr>
+${rows.map(r => `<tr><td class="c">${txt(r.time)}</td><td>${txt(r.activity)}</td><td>${txt(r.speaker)}</td><td>${txt(r.note)}</td></tr>`).join('')}
+</table>`;
     return `<div class="page-break"></div>
 <p class="center b">กำหนดการ</p>
 ${String(projectName ?? '').trim() ? `<p class="center b gap8">${txt(projectName)}</p>` : '<div class="gap8"></div>'}
-<table style="width:100%;table-layout:fixed"><colgroup><col style="width:20%"><col><col style="width:24%"><col style="width:18%"></colgroup><tr><th>เวลา</th><th>กิจกรรม</th><th>วิทยากร</th><th>หมายเหตุ</th></tr>
-${items.map((r: any) => `<tr><td class="c">${txt(r.time) || ''}</td><td>${txt(r.activity)}</td><td>${txt(r.speaker) || ''}</td><td>${txt(r.note) || ''}</td></tr>`).join('')}
-</table>`;
+${days.map((d, i) => {
+        const title = dayTitle(i + 1, d.date, days.length > 1);
+        return `<div class="${i < days.length - 1 ? 'gap16' : ''}">${title ? `<p class="b gap8">${esc(title)}</p>` : ''}${table(d.rows)}</div>`;
+    }).join('')}`;
 }
 
 function project(input: DocInput): Built {
