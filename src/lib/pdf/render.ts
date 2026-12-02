@@ -137,4 +137,7 @@ tr { break-inside: avoid; }
   color: rgba(200, 0, 0, 0.12); transform: rotate(-28deg); z-index: 100; pointer-events: none; }
 .photos { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; }
 .photos img { width: 100%; height: 6cm; object-fit: cover; border: 1px solid #999; }
+/* one evidence image per page, whole image visible (A4 form page leaves ~22.8cm × 15.9cm) */
+.evidence-full { display: flex; flex-direction: column; align-items: center; gap: 8pt; break-inside: avoid; }
+.evidence-full img { display: block; width: 100%; height: 20.5cm; object-fit: contain; }
 `;

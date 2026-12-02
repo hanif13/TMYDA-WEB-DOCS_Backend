@@ -274,7 +274,7 @@ ${spent.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.i
 <table><tr><th style="width:1.2cm">ที่</th><th>รายการ</th><th style="width:3.6cm">จำนวนเงิน (บาท)</th></tr>
 ${sources.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.source)}</td><td class="c">${money(r.amount)}</td></tr>`).join('')}
 <tr><th colspan="2">รวมเป็นเงินทั้งสิ้น ${esc(bahtText(sourceTotal))}</th><th>${money(sourceTotal)}</th></tr></table>
-${photos.length ? `<div class="page-break"></div><p class="center b gap8">หลักฐานการใช้จ่าย</p><div class="photos">${photos.map((p, i) => `<div><img src="${esc(p)}" alt=""><p class="center">รูปที่ ${i + 1}</p></div>`).join('')}</div>` : ''}
+${photos.map((p, i) => `<div class="page-break"></div><div class="evidence-full"><p class="center b">หลักฐานการใช้จ่าย · รูปที่ ${i + 1}${photos.length > 1 ? ` / ${photos.length}` : ''}</p><img src="${esc(p)}" alt="รูปที่ ${i + 1}"></div>`).join('')}
 ${evidencePage(input.evidence)}`;
     return { html: body, page: FORM_PAGE };
 }
