@@ -144,7 +144,11 @@ export async function renderRequest(req: RequestRow, opts: { draft: boolean; doc
 export async function issueRequest(requestId: string, signer: Person | null) {
     const req = await prisma.documentRequest.findUnique({ where: { id: requestId } });
     if (!req) throw new Error('ไม่พบคำขอเอกสาร');
-    if (req.resultDocId) throw new Error('คำขอนี้ออกเอกสารไปแล้ว');
+    if (req.resultDocId) {
+        // a revision keeps its registry number; anything else was issued already
+        if (!openRevision(req.revisions)) throw new Error('คำขอนี้ออกเอกสารไปแล้ว');
+        return reissue(req.id, signer, { closeRevision: true });
+    }
     const type = typeId(req.requestType);
     const year = req.thaiYear || thaiYearNow();
     const dept = await findDepartment(req.department, year);
@@ -181,4 +185,48 @@ export async function issueRequest(requestId: string, signer: Person | null) {
         await prisma.document.delete({ where: { id: doc.id } }).catch(() => undefined);
         throw e;
     }
+}
+
+
+// ─── Revisions: fix an issued document, keep its number ──────────────────
+export type Revision = {
+    no: number; reason: string; byId: string; byName: string | null; at: string;
+    previousPdf: string | null; previousIssuedAt: string | null;
+    /** set when the revised document has been issued */
+    issuedAt?: string | null;
+};
+export const revisionsOf = (v: unknown): Revision[] => (Array.isArray(v) ? (v as Revision[]) : []);
+/** The revision being worked on (asked for, not issued yet). */
+export const openRevision = (v: unknown) => {
+    const last = revisionsOf(v).at(-1);
+    return last && !last.issuedAt ? last : null;
+};
+
+/** The person who signed a letter, as stored on its approved signer step. */
+async function storedSigner(requestId: string): Promise<Person | null> {
+    const st = await prisma.approvalStep.findFirst({ where: { requestId, role: 'signer', status: 'approved' } });
+    return st ? { name: st.actorName ?? '', position: st.actorPosition, signatureUrl: st.signatureUrl } : null;
+}
+
+/**
+ * Render the request again under its existing registry number and replace the registry file.
+ * closeRevision: the end of a revision (new issue date); otherwise a plain regeneration that keeps
+ * the original date and signatures. Earlier PDFs are kept (revision history points at them).
+ */
+export async function reissue(requestId: string, signer: Person | null, opts: { closeRevision: boolean }) {
+    const req = await prisma.documentRequest.findUnique({ where: { id: requestId }, include: { resultDoc: { select: { id: true, docNo: true } } } });
+    if (!req) throw new Error('ไม่พบคำขอเอกสาร');
+    if (!req.resultDoc) throw new Error('ไม่พบเลขที่เอกสารเดิมในทะเบียน');
+    const type = typeId(req.requestType);
+    const issuedAt = opts.closeRevision ? new Date() : (req.issuedAt ?? new Date());
+    const who = signer ?? (SIGNER_FLOW.has(type) ? await storedSigner(req.id) : await personOf(req.requestedById, req.thaiYear));
+    const pdf = await renderRequest(req, { draft: false, docNo: req.resultDoc.docNo, issuedAt, signer: who });
+    const url = await uploadFile(`documents/doc-${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`, pdf, 'application/pdf');
+    const revisions = revisionsOf(req.revisions);
+    if (opts.closeRevision && revisions.length) revisions[revisions.length - 1] = { ...revisions[revisions.length - 1], issuedAt: issuedAt.toISOString() };
+    await prisma.$transaction([
+        prisma.document.update({ where: { id: req.resultDoc.id }, data: { filePath: url, name: documentTitle(req.fields as any, type) } }),
+        prisma.documentRequest.update({ where: { id: req.id }, data: { pdfPath: url, status: 'เสร็จสิ้น', issuedAt, revisions: revisions as any } }),
+    ]);
+    return { id: req.resultDoc.id, docNo: req.resultDoc.docNo, filePath: url };
 }

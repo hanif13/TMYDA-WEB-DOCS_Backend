@@ -119,6 +119,7 @@ model DocumentRequest {
   user          User?     @relation("UserRequests", fields: [requestedById], references: [id])
   resultDoc     Document? @relation(fields: [resultDocId], references: [id])
   issuedAt      DateTime? // วันที่ออกเอกสาร (หลังลงนาม/อนุมัติครบ)
+  revisions     Json      @default("[]") // ขอแก้ไขเอกสารที่ออกแล้ว: [{ no, reason, byId, byName, at, previousPdf, previousIssuedAt, issuedAt? }] — เลขที่เอกสารเดิม
   steps         ApprovalStep[]
 
   @@index([thaiYear])

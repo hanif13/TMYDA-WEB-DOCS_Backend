@@ -21,6 +21,9 @@ router.get('/:id/pdf', authenticateToken as any, recordInYear(yearOf.request) as
 router.get('/:id/steps', authenticateToken as any, recordInYear(yearOf.request) as any, flow.requestSteps);
 router.post('/:id/submit', authenticateToken as any, recordInYear(yearOf.request) as any, flow.submitRequest);
 router.post('/:id/issue', authenticateToken as any, recordInYear(yearOf.request) as any, flow.issueDirect);
+router.post('/:id/revise', authenticateToken as any, recordInYear(yearOf.request) as any, flow.reviseRequest);
+router.post('/:id/revise/cancel', authenticateToken as any, recordInYear(yearOf.request) as any, flow.cancelRevision);
+router.post('/:id/regenerate', authenticateToken as any, recordInYear(yearOf.request) as any, flow.regenerateRequest);
 router.post('/', authenticateToken as any, createDocumentRequest);
 router.patch('/:id', authenticateToken as any, recordInYear(yearOf.request) as any, updateDocumentRequest);
 router.delete('/:id', authenticateToken as any, recordInYear(yearOf.request) as any, deleteDocumentRequest);

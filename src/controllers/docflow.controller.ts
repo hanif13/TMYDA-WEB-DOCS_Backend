@@ -9,7 +9,7 @@ import { hasPermission } from '../config/permissions.config';
 import { personInYear } from '../lib/year-access';
 import { storagePathFromUrl, uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import { SIGNER_FLOW, chainOf, issueRequest, renderRequest, sameDept } from '../lib/docflow';
+import { SIGNER_FLOW, chainOf, issueRequest, openRevision, reissue, renderRequest, revisionsOf, sameDept, type Revision } from '../lib/docflow';
 import { DOC_TYPES, typeId } from '../lib/pdf/templates';
 import { DEFAULT_TITLE, DEFAULT_TYPES, ROLE_LABEL, ROLE_PERMISSION, STEP_ROLES, getYearFlow, maySign, mayActOnStep, resetYearFlow, saveYearFlow, stepTitle } from '../lib/docflow-config';
 
@@ -75,10 +75,13 @@ export const requestPdf = async (req: AuthRequest, res: Response) => {
         const r = await loadVisible(req, String(req.params.id));
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
         // issued: the final PDF (kept on the request even if its registry entry was later removed)
-        if (r.pdfPath && (r.resultDocId || r.issuedAt || r.status === "เสร็จสิ้น")) return res.redirect(r.pdfPath);
+        const revising = openRevision(r.revisions);
+        if (!revising && r.pdfPath && (r.resultDocId || r.issuedAt || r.status === "เสร็จสิ้น")) return res.redirect(r.pdfPath);
         const signerStep = r.steps.find(s => s.role === 'signer');
         const signerUser = signerStep?.assigneeId ? await personInYear(signerStep.assigneeId, r.thaiYear) : null;
-        const pdf = await renderRequest(r, { draft: true, signer: signerUser ? { name: signerUser.name, position: signerUser.position } : null });
+        // during a revision the draft already carries the number it keeps
+        const docNo = revising && r.resultDocId ? (await prisma.document.findUnique({ where: { id: r.resultDocId }, select: { docNo: true } }))?.docNo : null;
+        const pdf = await renderRequest(r, { draft: true, docNo, signer: signerUser ? { name: signerUser.name, position: signerUser.position } : null });
         sendPdf(res, pdf, `ร่าง-${r.requestType}`);
     } catch (e) { fail(res, e, 'สร้างเอกสารไม่สำเร็จ'); }
 };
@@ -89,7 +92,7 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
         const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, include: { steps: { orderBy: { step: 'asc' } } } });
         if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
         if (r.requestedById !== req.user!.userId && !isAdmin(req)) return res.status(403).json({ error: 'ส่งได้เฉพาะผู้ขอเอกสาร' });
-        if (r.resultDocId) return res.status(400).json({ error: 'คำขอนี้ออกเอกสารไปแล้ว' });
+        if (r.resultDocId && !openRevision(r.revisions)) return res.status(400).json({ error: 'คำขอนี้ออกเอกสารไปแล้ว' });
         const type = typeId(r.requestType);
 
         if (SIGNER_FLOW.has(type)) {
@@ -288,6 +291,67 @@ export const issueDirect = async (req: AuthRequest, res: Response) => {
         const doc = await issueRequest(r.id, null);
         res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
     } catch (e) { fail(res, e, 'ออกเอกสารไม่สำเร็จ'); }
+};
+
+// ─── Revise an issued document (keeps its number) ────────────
+/** Ask to fix an issued document: it goes back to its writer, then through approval again. */
+export const reviseRequest = async (req: AuthRequest, res: Response) => {
+    try {
+        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, include: { steps: { orderBy: { step: 'asc' } } } });
+        if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
+        if (r.requestedById !== req.user!.userId && !isAdmin(req)) return res.status(403).json({ error: 'ขอแก้ไขได้เฉพาะผู้ขอเอกสารหรือผู้ดูแลเอกสาร' });
+        if (r.status !== 'เสร็จสิ้น' || !r.resultDocId) return res.status(400).json({ error: 'ขอแก้ไขได้เฉพาะเอกสารที่ออกเลขแล้ว' });
+        if (openRevision(r.revisions)) return res.status(400).json({ error: 'เอกสารนี้มีการขอแก้ไขค้างอยู่แล้ว' });
+        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 1000) : '';
+        if (!reason) return res.status(400).json({ error: 'กรุณาระบุเหตุผลที่ขอแก้ไข' });
+        const me = await personInYear(req.user!.userId, req.user!.year);
+        const last = r.steps.at(-1);
+        const revisions = revisionsOf(r.revisions);
+        const entry: Revision & { previousFields: unknown; stepBefore: unknown } = {
+            no: revisions.length + 1, reason, byId: req.user!.userId, byName: me?.name ?? null, at: new Date().toISOString(),
+            previousPdf: r.pdfPath, previousIssuedAt: r.issuedAt?.toISOString() ?? null,
+            // kept so the request can be put back if the revision is cancelled before it is resubmitted
+            previousFields: r.fields,
+            stepBefore: last ? { id: last.id, status: last.status, note: last.note, restart: last.restart, actorId: last.actorId, actorName: last.actorName, actorPosition: last.actorPosition, actedAt: last.actedAt } : null,
+        };
+        await prisma.$transaction([
+            // the last step "returns" it with restart: on resubmission every step signs again
+            ...(last ? [prisma.approvalStep.update({ where: { id: last.id }, data: { status: 'returned', note: `ขอแก้ไขเอกสาร: ${reason}`, restart: true, actorId: req.user!.userId, actorName: me?.name, actorPosition: me?.position, actedAt: new Date() } })] : []),
+            prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'ส่งกลับแก้ไข', revisions: [...revisions, entry] as any } }),
+        ]);
+        res.json({ ok: true, revision: entry.no });
+    } catch (e) { fail(res, e, 'ขอแก้ไขเอกสารไม่สำเร็จ'); }
+};
+
+/** Undo a revision request that has not been resubmitted yet (the issued document stays as it was). */
+export const cancelRevision = async (req: AuthRequest, res: Response) => {
+    try {
+        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) } });
+        if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
+        if (r.requestedById !== req.user!.userId && !isAdmin(req)) return res.status(403).json({ error: 'ไม่มีสิทธิ์ยกเลิกการขอแก้ไข' });
+        const open = openRevision(r.revisions) as (Revision & { previousFields?: unknown; stepBefore?: any }) | null;
+        if (!open) return res.status(400).json({ error: 'ไม่มีการขอแก้ไขค้างอยู่' });
+        if (r.status !== 'ส่งกลับแก้ไข') return res.status(400).json({ error: 'ส่งเข้าขั้นอนุมัติแล้ว ยกเลิกไม่ได้' });
+        const st = open.stepBefore;
+        const stepExists = st?.id ? await prisma.approvalStep.findUnique({ where: { id: st.id }, select: { id: true } }) : null;
+        await prisma.$transaction([
+            ...(stepExists ? [prisma.approvalStep.update({ where: { id: st.id }, data: { status: st.status, note: st.note, restart: st.restart, actorId: st.actorId, actorName: st.actorName, actorPosition: st.actorPosition, actedAt: st.actedAt } })] : []),
+            prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'เสร็จสิ้น', fields: (open.previousFields ?? r.fields) as any, revisions: revisionsOf(r.revisions).slice(0, -1) as any } }),
+        ]);
+        res.json({ ok: true });
+    } catch (e) { fail(res, e, 'ยกเลิกการขอแก้ไขไม่สำเร็จ'); }
+};
+
+/** SUPER_ADMIN: render an issued document again with the current layout — same number, date and signatures. */
+export const regenerateRequest = async (req: AuthRequest, res: Response) => {
+    try {
+        if (req.user!.role !== 'SUPER_ADMIN') return res.status(403).json({ error: 'เฉพาะผู้ดูแลระบบ' });
+        const r = await prisma.documentRequest.findUnique({ where: { id: String(req.params.id) }, select: { id: true, status: true, resultDocId: true, revisions: true } });
+        if (!r) return res.status(404).json({ error: 'ไม่พบคำขอเอกสาร' });
+        if (r.status !== 'เสร็จสิ้น' || !r.resultDocId || openRevision(r.revisions)) return res.status(400).json({ error: 'สร้างใหม่ได้เฉพาะเอกสารที่ออกเลขแล้ว' });
+        const doc = await reissue(r.id, null, { closeRevision: false });
+        res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
+    } catch (e) { fail(res, e, 'สร้าง PDF ใหม่ไม่สำเร็จ'); }
 };
 
 // ─── Signers and my signature ─────────────────────────────────

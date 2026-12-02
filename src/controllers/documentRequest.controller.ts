@@ -1,4 +1,5 @@
 import { unknownNameMessage, unknownUserNames } from '../lib/user-directory';
+import { openRevision } from '../lib/docflow';
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
@@ -93,7 +94,7 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
         }
 
         const before = fields
-            ? await prisma.documentRequest.findUnique({ where: { id }, select: { fields: true } })
+            ? await prisma.documentRequest.findUnique({ where: { id }, select: { fields: true, revisions: true } })
             : null;
         const badLeader = await leaderProblem(fields, before?.fields);
         if (badLeader) return res.status(400).json({ error: badLeader });
@@ -110,7 +111,8 @@ export const updateDocumentRequest = async (req: AuthRequest, res: Response) => 
             }
         });
 
-        if (before) {
+        // during a revision the old fields may be restored (cancel), so their files stay
+        if (before && !openRevision(before.revisions)) {
             const stillUsed = new Set(collectStorageUrls(updatedRequest.fields));
             const dropped = collectStorageUrls(before.fields).filter(url => !stillUsed.has(url));
             if (dropped.length > 0) await deleteUnreferencedFiles(dropped);
@@ -134,7 +136,8 @@ export const deleteDocumentRequest = async (req: AuthRequest, res: Response) => 
         const deleted = await prisma.documentRequest.delete({
             where: { id: id as string }
         });
-        await deleteUnreferencedFiles([deleted.pdfPath, ...collectStorageUrls(deleted.fields)]);
+        const oldPdfs = Array.isArray(deleted.revisions) ? (deleted.revisions as any[]).map(v => v?.previousPdf).filter((u): u is string => typeof u === 'string') : [];
+        await deleteUnreferencedFiles([deleted.pdfPath, ...oldPdfs, ...collectStorageUrls(deleted.fields)]);
         return res.json({ message: "Document request deleted successfully" });
     } catch (error) {
         console.error("Error deleting document request:", error);
