@@ -13,6 +13,7 @@ import { renderPdf } from './pdf/render';
 import { buildDocument, typeId, DOC_TYPES, type Approval, type Person } from './pdf/templates';
 import { thaiYearNow } from './pdf/thai';
 import { personInYear } from './year-access';
+import { DEFAULT_TITLE, chainSteps, type StepRole } from './docflow-config';
 
 /** Types signed by one named person (the signer chosen in the form). */
 export const SIGNER_FLOW = new Set([
@@ -20,14 +21,8 @@ export const SIGNER_FLOW = new Set([
     'invite_speaker', 'permission_parent', 'permission_school', 'request_support',
 ]);
 
-/** Approval chains, in order. */
-export const CHAINS: Record<string, string[]> = {
-    project_doc: ['unit_head', 'secretary', 'office_director', 'director'],
-    small_project: ['unit_head', 'secretary', 'office_director', 'director'],
-    budget_claim: ['unit_head', 'secretary', 'office_director', 'director', 'transfer'],
-    // receipts and evidence are attached with the request itself, so no transfer/slip step here
-    budget_report: ['unit_head', 'secretary', 'finance', 'office_director', 'director'],
-};
+// Approval chains (order, PDF box titles, which units may approve) are set per type by the
+// super admin — see lib/docflow-config.ts.
 
 /** Permission needed to act on each step. */
 export const ROLE_PERMISSION: Record<string, string> = {
@@ -40,14 +35,6 @@ export const ROLE_PERMISSION: Record<string, string> = {
     transfer: 'approve.finance',
 };
 
-/** Heading of each signature box on the PDF. */
-export const ROLE_TITLE: Record<string, string> = {
-    unit_head: 'หัวหน้าหน่วยงาน (ผู้เห็นชอบ)',
-    secretary: 'เลขาสำนักอำนวยการ (ผู้ตรวจ)',
-    finance: 'การเงินสำนักอำนวยการ (ผู้ตรวจสอบ)',
-    office_director: 'ผู้อำนวยการสำนักอำนวยการ (ผู้เสนอ)',
-    director: 'ผู้อำนวยการกลุ่มฟิตยะตุลฮัก (ผู้อนุมัติ)',
-};
 
 export const CATEGORY_BY_TYPE: Record<string, string> = {
     project_doc: 'ประเภทเอกสารโครงการ',
@@ -66,7 +53,8 @@ export const CATEGORY_BY_TYPE: Record<string, string> = {
     request_support: 'ประเภทเอกสารภายนอก',
 };
 
-export const chainOf = (type: string) => CHAINS[typeId(type)] ?? null;
+/** Roles of a type's approval chain, in order (null = not an approval chain). */
+export const chainOf = async (type: string) => (await chainSteps(typeId(type)))?.map(s => s.role) ?? null;
 
 /**
  * Drop the sub-unit the form appends in brackets:
@@ -113,18 +101,24 @@ type RequestRow = { id: string; requestType: string; department: string; fields:
 /** Writer as of the request's year (position is per working year). */
 const personOf = (userId: string | null | undefined, year?: number): Promise<Person | null> => personInYear(userId, year);
 
-/** Signature boxes for a chain: the writer first (projects), then every step except "transfer". */
+/**
+ * Signature boxes for a chain: the writer first (projects), then every step except "transfer".
+ * A submitted request keeps the steps it was submitted with; box titles follow the current settings.
+ */
 async function chainParts(req: RequestRow) {
-    const chain = chainOf(req.requestType);
-    if (!chain || req.id === 'preview') return { approvals: undefined as Approval[] | undefined, evidence: undefined as string[] | undefined, requester: undefined as Person | undefined };
-    const steps = await prisma.approvalStep.findMany({ where: { requestId: req.id }, orderBy: { step: 'asc' } });
+    const type = typeId(req.requestType);
+    const conf = await chainSteps(type);
+    if (!conf) return { approvals: undefined as Approval[] | undefined, evidence: undefined as string[] | undefined, requester: undefined as Person | undefined };
+    const steps = req.id === 'preview' ? [] : await prisma.approvalStep.findMany({ where: { requestId: req.id }, orderBy: { step: 'asc' } });
+    const roles = steps.length ? steps.map(s => s.role) : conf.map(s => s.role);
+    const title = (role: string) => conf.find(s => s.role === role)?.title ?? DEFAULT_TITLE[role as StepRole] ?? role;
     const done = (role: string) => steps.find(s => s.role === role && s.status === 'approved');
-    const approvals: Approval[] = chain.filter(r => r !== 'transfer').map(role => {
+    const approvals: Approval[] = roles.filter(r => r !== 'transfer').map(role => {
         const s = done(role);
-        return { role: ROLE_TITLE[role] ?? role, person: s ? { name: s.actorName ?? '', position: s.actorPosition, signatureUrl: s.signatureUrl, date: s.actedAt } : null };
+        return { role: title(role), person: s ? { name: s.actorName ?? '', position: s.actorPosition, signatureUrl: s.signatureUrl, date: s.actedAt } : null };
     });
     const fields = req.fields ?? {};
-    const profile = await personOf(req.requestedById, req.thaiYear);
+    const profile = req.id === 'preview' ? null : await personOf(req.requestedById, req.thaiYear);
     const requester: Person = {
         name: fields.leaderName || fields.requesterName || profile?.name || '',
         position: fields.requesterSubDept || profile?.position || 'ผู้รับผิดชอบโครงการ',

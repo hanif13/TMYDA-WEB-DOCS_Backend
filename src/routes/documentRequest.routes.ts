@@ -9,6 +9,8 @@ const router = Router();
 router.get('/', authenticateToken as any, getDocumentRequests);
 // Generated documents & signing
 router.post('/preview', authenticateToken as any, flow.previewDraft);
+router.get('/flow-settings', authenticateToken as any, flow.getFlowSettings);
+router.put('/flow-settings', authenticateToken as any, flow.saveFlowSettings);
 router.get('/inbox', authenticateToken as any, flow.approvalInbox);
 router.get('/inbox/count', authenticateToken as any, flow.inboxCount);
 router.get('/inbox/done', authenticateToken as any, flow.myDecisions);
