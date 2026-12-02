@@ -280,6 +280,18 @@ ${evidencePage(input.evidence)}`;
 }
 
 // ─── Project (ใบโครงการ) ─────────────────────────────────────
+/** กำหนดการ (time / activity / speaker / note) — its own page at the end of a project document. */
+function schedulePage(rows: unknown, projectName: unknown) {
+    const items = list(rows).filter((r: any) => r && [r.time, r.activity, r.speaker, r.note].some(v => String(v ?? '').trim()));
+    if (!items.length) return '';
+    return `<div class="page-break"></div>
+<p class="center b">กำหนดการ</p>
+${String(projectName ?? '').trim() ? `<p class="center b gap8">${txt(projectName)}</p>` : '<div class="gap8"></div>'}
+<table style="width:100%;table-layout:fixed"><colgroup><col style="width:20%"><col><col style="width:24%"><col style="width:18%"></colgroup><tr><th>เวลา</th><th>กิจกรรม</th><th>วิทยากร</th><th>หมายเหตุ</th></tr>
+${items.map((r: any) => `<tr><td class="c">${txt(r.time) || ''}</td><td>${txt(r.activity)}</td><td>${txt(r.speaker) || ''}</td><td>${txt(r.note) || ''}</td></tr>`).join('')}
+</table>`;
+}
+
 function project(input: DocInput): Built {
     const f = input.fields;
     const advisors = strs(f.advisorNames);
@@ -331,7 +343,8 @@ ${numberedList(f.evaluation, targets.length ? 7 : 6)}
 <p class="b">${targets.length ? 8 : 7}. ผลที่คาดว่าจะได้รับ</p>
 ${numberedList(f.expectedResult, targets.length ? 8 : 7)}
 <p class="b gap8">${targets.length ? 9 : 8}. การอนุมัติโครงการ</p>
-${approvalTable(approvals)}`;
+${approvalTable(approvals)}
+${schedulePage(f.schedule, f.projectName)}`;
     return { html: body, page: { ...LETTER_PAGE, pageNumbers: true } };
 }
 
@@ -412,7 +425,8 @@ ${items.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.t
 <p class="b">4. ผลที่คาดว่าจะได้รับ</p>
 ${numberedList(f.expectedResult, 4)}
 <p class="b gap8">5. การอนุมัติโครงการ</p>
-${approvalTable(approvals)}`;
+${approvalTable(approvals)}
+${schedulePage(f.schedule, f.projectName)}`;
     return { html: body, page: { ...LETTER_PAGE, pageNumbers: true } };
 }
 

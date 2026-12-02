@@ -3,7 +3,7 @@ import { prisma } from './prisma';
 // Responsible-person fields (project lead, project leader in document requests) accept only the
 // name of an account in the system. Old records typed before this rule keep their text until edited.
 
-export type DirectoryEntry = { id: string; name: string; position: string | null; department: string | null; inYear: boolean };
+export type DirectoryEntry = { id: string; name: string; position: string | null; department: string | null; subDepartment: string | null; inYear: boolean };
 
 export async function userDirectory(year: number): Promise<DirectoryEntry[]> {
     const users = await prisma.user.findMany({
@@ -21,6 +21,7 @@ export async function userDirectory(year: number): Promise<DirectoryEntry[]> {
                 name: u.name.trim(),
                 position: y?.position || y?.subDepartment || u.position || null,
                 department: y?.department?.name ?? null,
+                subDepartment: y?.subDepartment ?? null,
                 inYear: !!y,
             };
         })
