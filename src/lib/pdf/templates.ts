@@ -76,14 +76,17 @@ function signBlock(p: Person | null | undefined, opts: { closing?: string; label
 </div>`;
 }
 
-/** Approver boxes, two per row (ผู้ตรวจ / ผู้อนุมัติ …). */
+/** Approver boxes, two per row (ผู้ตรวจ / ผู้อนุมัติ …); an odd last box is centred under the others. */
 function approvalTable(items: Approval[]) {
     if (!items.length) return '';
-    const rows: Approval[][] = [];
-    for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+    const pairs = items.slice(0, items.length - (items.length % 2));
+    const lone = items.length % 2 ? items[items.length - 1] : null;
     const cell = (a: Approval) => `<td style="width:50%;text-align:center;padding:6pt">
         <p>${esc(a.role)}</p>${signBlock(a.person, { dotted: true, withDate: true })}</td>`;
-    return `<table style="margin-top:12pt">${rows.map(r => `<tr class="keep">${r.map(cell).join('')}${r.length === 1 ? '<td style="border:0"></td>' : ''}</tr>`).join('')}</table>`;
+    const rows: string[] = [];
+    for (let i = 0; i < pairs.length; i += 2) rows.push(`<tr class="keep">${cell(pairs[i])}${cell(pairs[i + 1])}</tr>`);
+    return `${rows.length ? `<table style="margin-top:12pt">${rows.join('')}</table>` : ''}
+${lone ? `<table class="keep" style="width:50%;margin:${rows.length ? '-1px' : '12pt'} auto 0"><tr>${cell(lone).replace('width:50%;', '')}</tr></table>` : ''}`;
 }
 
 /** Last page with evidence images (transfer slips). */
@@ -101,6 +104,11 @@ const labelRow = (label: string, value: string, labelWidth = 1.27, cls = 'gap8')
     `<div class="row ${cls}"><div class="label" style="width:${labelWidth}cm">${esc(label)}</div><div class="value">${value}</div></div>`;
 
 const paragraphs = (items: unknown, cls = 'indent justify gap8') => strs(items).map(p => `<p class="${cls}">${txt(p)}</p>`).join('');
+/** A list field as "7.1 …, 7.2 …". Text saved before the field became a list is split at line breaks. */
+const numberedList = (value: unknown, n: number | string) => {
+    const items = Array.isArray(value) ? strs(value) : String(value ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    return `<div class="gap8">${items.map((x, i) => `<p style="padding-left:1.27cm">${items.length > 1 ? `${n}.${i + 1} ` : ''}${txt(x)}</p>`).join('') || '<p style="padding-left:1.27cm">-</p>'}</div>`;
+};
 
 /** Registry numbers already carry their prefix ("ที่ สพยท. 050/2569"); add "ที่" only when missing. */
 const thiNo = (docNo?: string | null) => (docNo ? (/^ที่/.test(docNo.trim()) ? docNo.trim() : `ที่ ${docNo.trim()}`) : `ที่ สพยท. ......../${thaiYearNow()}`);
@@ -161,9 +169,16 @@ function announcement(input: DocInput, kind: 'announcement' | 'appointment'): Bu
     const details = list(f.details);
     const date = thaiDate(f.date || input.issuedAt || new Date());
 
+    let headingNo = 0;
     const detailHtml = details.map((d: any) => {
         if (typeof d === 'string') return `<p class="indent justify gap8">${txt(d)}</p>`;
-        if (d?.type === 'list') return `<div class="gap8" style="padding-left:1.27cm">${strs(d.items ?? d.value).map((x, i) => `<p>${i + 1}. ${txt(x)}</p>`).join('')}</div>`;
+        if (d?.type === 'list') {
+            const points = strs(d.items ?? d.value);
+            const title = String(d.title ?? '').trim();
+            if (!title) return `<div class="gap8" style="padding-left:1.27cm">${points.map((x, i) => `<p>${i + 1}. ${txt(x)}</p>`).join('')}</div>`;
+            const n = ++headingNo;
+            return `<div class="gap8"><p class="b" style="padding-left:1.27cm">${n}. ${txt(title)}</p>${points.map((x, i) => `<p style="padding-left:2.54cm">${n}.${i + 1} ${txt(x)}</p>`).join('')}</div>`;
+        }
         if (d?.type === 'budget') return budgetLines(d.items ?? d.value);
         return `<p class="indent justify gap8">${txt(d?.text ?? d?.value ?? '')}</p>`;
     }).join('');
@@ -205,7 +220,7 @@ function budgetClaim(input: DocInput): Built {
 <p class="gap8">${esc(thiNo(input.docNo))}</p>
 ${labelRow('เรื่อง', txt(f.subject))}
 ${labelRow('เรียน', 'นายกสมาคมพัฒนาเยาวชนมุสลิมไทย')}
-<div class="row gap8"><div class="label" style="width:3.81cm">สิ่งที่แนบมาด้วย</div><div class="value">เอกสารรายละเอียดค่าใช้จ่าย</div><div class="label" style="width:4cm">จำนวน<span class="tab"></span>1<span class="tab"></span>ชุด</div></div>
+<div class="row gap8"><div class="label" style="width:3.81cm">สิ่งที่แนบมาด้วย</div><div class="value" style="white-space:nowrap">เอกสารรายละเอียดค่าใช้จ่าย<span style="margin-left:1.27cm">จำนวน 1 ชุด</span></div></div>
 <p class="indent justify gap8">ข้าพเจ้า ${txt(requester.name)} ตำแหน่ง ${txt(requester.position ?? '')} ขอเบิกเงินเพื่อ${txt(f.purpose)}${f.projectName ? ` ภายใต้${txt(f.projectName)}` : ''} เป็นจำนวนเงินทั้งสิ้น ${money(total)} บาท (${esc(bahtText(total))}) โดยสามารถตรวจสอบจากเอกสารที่แนบมา</p>
 <p class="indent gap16">(ตามรายละเอียดในเอกสารที่แนบมาด้วย)</p>
 <p class="gap16" style="margin-left:7.62cm">จึงเรียนมาเพื่อโปรดพิจารณาอนุมัติ</p>
@@ -284,7 +299,7 @@ function project(input: DocInput): Built {
     const totalRow = (rows: any[]) => sum(rows) ? `<div class="row b" style="padding-left:2.54cm"><div class="value">รวมงบประมาณทั้งสิ้นเป็นเงิน ${money(sum(rows))} บาท</div><div class="label" style="width:6.5cm;text-align:right">(${esc(bahtText(sum(rows)))})</div></div>` : '';
 
     const body = `${draftMark(input.draft)}
-${input.docNo ? `<p class="right gap8">${esc(input.docNo)}</p>` : ''}
+${input.docNo ? `<p class="gap8">${esc(input.docNo)}</p>` : ''}
 ${info('ชื่อโครงการ', txt(f.projectName))}
 ${info('หน่วยงาน', txt([f.departmentOrg, f.departmentSub].filter(Boolean).join(' ')))}
 ${info('ผู้รับผิดชอบ', txt(f.leaderName))}
@@ -300,21 +315,21 @@ ${plan.length ? `<table class="gap8"><tr><th rowspan="2" style="width:1cm">ท�
 <tr>${months.map(m => `<th style="width:1.3cm">${TH_MONTHS_SHORT[m - 1]}</th>`).join('')}</tr>
 ${plan.map((p: any, i: number) => {
         const set = new Set((p.months ?? []).map(Number));
-        return `<tr><td class="c">${i + 1}</td><td>${txt(p.activity)}</td>${months.length ? months.map(m => `<td class="c" style="${set.has(m) ? 'background:#7f9cc7' : ''}"></td>`).join('') : '<td></td>'}</tr>`;
+        return `<tr><td class="c">${i + 1}</td><td>${txt(p.activity)}</td>${months.length ? months.map(m => `<td class="c">${set.has(m) ? '✓' : ''}</td>`).join('') : '<td></td>'}</tr>`;
     }).join('')}</table>` : '<p class="gap8" style="padding-left:1.27cm">-</p>'}
 <p class="b">4. สถานที่และระยะเวลาการดำเนินงาน</p>
 <div class="gap8"><p style="padding-left:1.27cm"><b>4.1 สถานที่การดำเนินงาน</b><span class="tab"></span>${txt(f.location)}</p>
 <p style="padding-left:1.27cm"><b>4.2 ระยะเวลาการดำเนินงาน</b><span class="tab"></span>${txt(f.period)}</p></div>
-${targets.length ? `<p class="b">5. กลุ่มเป้าหมาย</p><div class="gap8">${targets.map((t: any, i: number) => `<p style="padding-left:1.27cm">5.${i + 1} ${txt(t.title)}${t.amount ? ` จำนวน ${esc(t.amount)} คน` : ''}</p>`).join('')}</div>` : ''}
+${targets.length ? `<p class="b">5. กลุ่มเป้าหมาย</p><div class="gap8">${targets.map((t: any, i: number) => `<p style="padding-left:1.27cm">5.${i + 1} ${txt(t.title)}${t.amount ? ` จำนวน ${esc(t.amount)} ${esc(String(t.unit ?? '').trim() || 'คน')}` : ''}</p>`).join('')}</div>` : ''}
 <p class="b">${targets.length ? 6 : 5}. แหล่งที่มาของงบประมาณและงบประมาณที่ใช้ในกิจกรรม</p>
 <p class="b" style="padding-left:1.27cm">${targets.length ? 6 : 5}.1 แหล่งที่มาของงบประมาณ</p>
 ${moneyRows(sources, `${targets.length ? 6 : 5}.1`)}${totalRow(sources)}
 <p class="b" style="padding-left:1.27cm;margin-top:4pt">${targets.length ? 6 : 5}.2 งบประมาณที่ใช้ในกิจกรรม</p>
 ${moneyRows(items, `${targets.length ? 6 : 5}.2`)}${totalRow(items)}
 <p class="b" style="margin-top:8pt">${targets.length ? 7 : 6}. การประเมินผล</p>
-<p class="gap8" style="padding-left:1.27cm">${txt(f.evaluation)}</p>
+${numberedList(f.evaluation, targets.length ? 7 : 6)}
 <p class="b">${targets.length ? 8 : 7}. ผลที่คาดว่าจะได้รับ</p>
-${paragraphs(String(f.expectedResult ?? '').split(/\n/))}
+${numberedList(f.expectedResult, targets.length ? 8 : 7)}
 <p class="b gap8">${targets.length ? 9 : 8}. การอนุมัติโครงการ</p>
 ${approvalTable(approvals)}`;
     return { html: body, page: { ...LETTER_PAGE, pageNumbers: true } };
@@ -377,8 +392,8 @@ function smallProject(input: DocInput): Built {
     const approvals = input.approvals ?? [{ role: 'ผู้รับผิดชอบโครงการ', person: leader }, { role: 'ผู้อนุมัติโครงการ', person: null }];
     const info = (label: string, value: string) => `<div class="row"><div class="label b" style="width:3.81cm">${esc(label)}</div><div class="value">${value}</div></div>`;
     const body = `${draftMark(input.draft)}
+${input.docNo ? `<p class="gap8">${esc(input.docNo)}</p>` : ''}
 <p class="center b gap8">ใบโครงการขนาดเล็ก</p>
-${input.docNo ? `<p class="right gap8">${esc(input.docNo)}</p>` : ''}
 ${info('ชื่อโครงการ', txt(f.projectName))}
 ${info('หน่วยงาน', txt([f.departmentOrg, f.departmentSub].filter(Boolean).join(' ')))}
 ${info('ผู้รับผิดชอบ', txt(f.leaderName))}
@@ -395,7 +410,7 @@ ${items.length ? `<table class="gap8"><tr><th style="width:1.2cm">ที่</th>
 ${items.map((r: any, i: number) => `<tr><td class="c">${i + 1}</td><td>${txt(r.title)}</td><td class="c">${money(r.amount)}</td></tr>`).join('')}
 <tr><th colspan="2">รวมเป็นเงินทั้งสิ้น ${esc(bahtText(total))}</th><th>${money(total)}</th></tr></table>` : '<p class="gap8" style="padding-left:1.27cm">ไม่ใช้งบประมาณ</p>'}
 <p class="b">4. ผลที่คาดว่าจะได้รับ</p>
-${paragraphs(String(f.expectedResult ?? '').split(/\n/))}
+${numberedList(f.expectedResult, 4)}
 <p class="b gap8">5. การอนุมัติโครงการ</p>
 ${approvalTable(approvals)}`;
     return { html: body, page: { ...LETTER_PAGE, pageNumbers: true } };

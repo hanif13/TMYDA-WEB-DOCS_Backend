@@ -25,7 +25,8 @@ export const CHAINS: Record<string, string[]> = {
     project_doc: ['unit_head', 'secretary', 'office_director', 'director'],
     small_project: ['unit_head', 'secretary', 'office_director', 'director'],
     budget_claim: ['unit_head', 'secretary', 'office_director', 'director', 'transfer'],
-    budget_report: ['unit_head', 'secretary', 'finance', 'office_director', 'director', 'transfer'],
+    // receipts and evidence are attached with the request itself, so no transfer/slip step here
+    budget_report: ['unit_head', 'secretary', 'finance', 'office_director', 'director'],
 };
 
 /** Permission needed to act on each step. */
@@ -67,8 +68,35 @@ export const CATEGORY_BY_TYPE: Record<string, string> = {
 
 export const chainOf = (type: string) => CHAINS[typeId(type)] ?? null;
 
-/** "สำนักกิจการสตรี สมาคมฯ (เลขานุการ)" → "สำนักกิจการสตรี สมาคมฯ" */
-export const deptName = (raw: string | null | undefined) => String(raw ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+/**
+ * Drop the sub-unit the form appends in brackets:
+ * "สำนักกิจการสตรี สมาคมฯ (เลขานุการ)" → "สำนักกิจการสตรี สมาคมฯ",
+ * "กรรมการที่ปรึกษา (ชูรอ) (กรรมการ (ดูแลหัลกาะฮฺ))" → "กรรมการที่ปรึกษา (ชูรอ)" (brackets may nest).
+ * A unit whose own name ends in brackets cannot be told apart here — use sameDept / findDepartment.
+ */
+export function deptName(raw: string | null | undefined) {
+    const s = String(raw ?? '').trim();
+    if (!s.endsWith(')')) return s;
+    let depth = 0;
+    for (let i = s.length - 1; i >= 0; i--) {
+        if (s[i] === ')') depth++;
+        else if (s[i] === '(' && --depth === 0) return s.slice(0, i).trim() || s;
+    }
+    return s;
+}
+
+/** Does a request's department ("unit" or "unit (sub-unit)") belong to this unit? */
+export function sameDept(requestDept: string | null | undefined, unit: string | null | undefined) {
+    const r = String(requestDept ?? '').trim(), u = String(unit ?? '').trim();
+    return !!u && (r === u || r.startsWith(`${u} (`));
+}
+
+/** The registry unit of a request: the longest unit name the request's department starts with (that year first). */
+export async function findDepartment(requestDept: string, year: number) {
+    const pick = (rows: { id: string; name: string }[]) => rows.filter(d => sameDept(requestDept, d.name)).sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+    return pick(await prisma.department.findMany({ where: { thaiYear: year }, select: { id: true, name: true } }))
+        ?? pick(await prisma.department.findMany({ select: { id: true, name: true }, orderBy: { thaiYear: 'desc' } }));
+}
 
 /** Association units use the TMYDA letterhead; group units (สำนักอำนวยการ, ครอบครัว, ชูรอ) the group one. */
 export function letterheadFor(dept: string, type: string) {
@@ -132,8 +160,7 @@ export async function issueRequest(requestId: string, signer: Person | null) {
     if (req.resultDocId) throw new Error('คำขอนี้ออกเอกสารไปแล้ว');
     const type = typeId(req.requestType);
     const year = req.thaiYear || thaiYearNow();
-    const dept = await prisma.department.findFirst({ where: { name: deptName(req.department), thaiYear: year } })
-        ?? await prisma.department.findFirst({ where: { name: deptName(req.department) }, orderBy: { thaiYear: 'desc' } });
+    const dept = await findDepartment(req.department, year);
     if (!dept) throw new Error(`ไม่พบหน่วยงาน "${deptName(req.department)}" ในทะเบียน`);
     const category = await prisma.documentCategory.findUnique({ where: { name: CATEGORY_BY_TYPE[type] ?? 'ประเภทเอกสารอื่น ๆ' } });
     if (!category) throw new Error('ไม่พบประเภทเอกสารในทะเบียน');

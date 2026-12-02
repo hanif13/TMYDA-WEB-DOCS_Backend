@@ -9,7 +9,7 @@ import { hasPermission } from '../config/permissions.config';
 import { personInYear, userCanInYear } from '../lib/year-access';
 import { storagePathFromUrl, uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
-import { ROLE_PERMISSION, SIGNER_FLOW, chainOf, deptName, issueRequest, renderRequest } from '../lib/docflow';
+import { ROLE_PERMISSION, SIGNER_FLOW, chainOf, issueRequest, renderRequest, sameDept } from '../lib/docflow';
 import { typeId } from '../lib/pdf/templates';
 
 const fail = (res: Response, err: unknown, msg: string) => {
@@ -34,7 +34,7 @@ async function mayAct(req: AuthRequest, step: { role: string; assigneeId: string
     if (step.assigneeId) return step.assigneeId === req.user!.userId;
     const perm = ROLE_PERMISSION[step.role];
     if (!perm || !hasPermission(req.user?.permissions ?? [], perm)) return false; // explicit permission, even for admins
-    if (step.role === 'unit_head') return (await myDepartment(req)) === deptName(requestDept);
+    if (step.role === 'unit_head') return sameDept(requestDept, await myDepartment(req));
     return true;
 }
 
@@ -142,7 +142,7 @@ export const approvalInbox = async (req: AuthRequest, res: Response) => {
             orderBy: { createdAt: 'asc' },
             include: { request: { select: { id: true, requestType: true, department: true, requestedBy: true, fields: true, createdAt: true, status: true, _count: { select: { steps: true } } } } },
         });
-        const mine = steps.filter(s => s.role !== 'unit_head' || s.assigneeId || deptName(s.request.department) === myDept);
+        const mine = steps.filter(s => s.role !== 'unit_head' || s.assigneeId || sameDept(s.request.department, myDept));
         res.json(mine.map(s => ({
             id: s.id, step: s.step, totalSteps: s.request._count.steps, role: s.role, createdAt: s.createdAt,
             request: { id: s.request.id, requestType: s.request.requestType, department: s.request.department, requestedBy: s.request.requestedBy, createdAt: s.request.createdAt, status: s.request.status, title: String((s.request.fields as any)?.subject || (s.request.fields as any)?.projectName || s.request.requestType) },
@@ -220,6 +220,10 @@ export const approveStep = async (req: AuthRequest, res: Response) => {
         });
         if (!claimed.count) return res.status(409).json({ error: 'รายการนี้ถูกดำเนินการไปแล้ว' });
 
+        // Steps a chain no longer has (e.g. the old transfer step of budget reports) are dropped
+        const reqRow = await prisma.documentRequest.findUnique({ where: { id: step.requestId }, select: { requestType: true } });
+        const chain = chainOf(reqRow?.requestType ?? '');
+        if (chain) await prisma.approvalStep.deleteMany({ where: { requestId: step.requestId, step: { gt: step.step }, status: 'waiting', role: { notIn: chain } } });
         const next = await prisma.approvalStep.findFirst({ where: { requestId: step.requestId, step: { gt: step.step } }, orderBy: { step: 'asc' } });
         if (next) {
             await prisma.approvalStep.update({ where: { id: next.id }, data: { status: 'pending' } });

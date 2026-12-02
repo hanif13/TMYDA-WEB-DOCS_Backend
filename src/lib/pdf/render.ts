@@ -124,8 +124,8 @@ p { margin: 0; }
 .row { display: flex; } .row > .label { flex: none; } .row > .value { flex: 1; min-width: 0; }
 .at-tab7 { margin-left: 8.89cm; }
 .sign { display: flex; flex-direction: column; align-items: center; text-align: center; }
-.sign .sig { height: 1.5cm; display: flex; align-items: flex-end; justify-content: center; }
-.sign .sig img { max-height: 1.5cm; max-width: 5cm; }
+.sign .sig { height: 2cm; display: flex; align-items: flex-end; justify-content: center; }
+.sign .sig img { max-height: 1.85cm; max-width: 5.5cm; object-fit: contain; }
 table { border-collapse: collapse; width: 100%; }
 td, th { border: 1px solid #000; padding: 2pt 6pt; vertical-align: top; font-size: 16pt; }
 th { background: #d9d9d9; font-weight: 700; text-align: center; vertical-align: middle; }
