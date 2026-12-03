@@ -1,11 +1,13 @@
 import { unknownNameMessage, unknownUserNames } from '../lib/user-directory';
-import { openRevision } from '../lib/docflow';
+import { SIGNER_FLOW, chainOf, openRevision } from '../lib/docflow';
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { yearFor } from '../lib/year-access';
 import { hasPermission } from '../config/permissions.config';
+import { notifyDocNewDirect } from '../lib/doc-notify';
+import { typeId } from '../lib/pdf/templates';
 
 /** Document managers (documents.edit) handle every request; others only their own. */
 const isDocManager = (req: AuthRequest) => req.user?.role === 'SUPER_ADMIN' || hasPermission(req.user?.permissions ?? [], 'documents.edit');
@@ -74,6 +76,9 @@ export const createDocumentRequest = async (req: AuthRequest, res: Response) => 
             }
         });
         
+        // types the secretary issues directly: tell document staff (the others notify on submit)
+        const type = typeId(newRequest.requestType);
+        if (!SIGNER_FLOW.has(type) && !(await chainOf(type, newRequest.thaiYear))) void notifyDocNewDirect(newRequest.id, user?.userId);
         return res.status(201).json(newRequest);
     } catch (error) {
         console.error("Error creating document request:", error);

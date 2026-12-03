@@ -12,6 +12,7 @@ import { mail } from '../lib/site-mail';
 import { feeLock, FeeLockRules, membershipView, nextUnpaidMonth, validateFee, validateMemberForm } from '../lib/member-application';
 import { uploadFile } from '../lib/file-storage';
 import crypto from 'crypto';
+import { notifySite } from '../lib/site-notify';
 
 const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -145,7 +146,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
         });
         if (rules.autoApprove && updated.memberId) await prisma.member.update({ where: { id: updated.memberId }, data: { status: 'อนุมัติ' } });
         if (rules.autoApprove) await mail.approved(updated, rules.approvedMessage, rules.feeGraceDays ?? 7);
-        else await mail.received(updated);
+        else { await mail.received(updated); void notifySite.application(updated.name); }
         res.json({ status });
     } catch (e) { fail(res, e, 'ยืนยันอีเมลไม่สำเร็จ'); }
 };
@@ -280,6 +281,7 @@ export const submitMyPayment = async (req: MemberRequest, res: Response) => {
                 status: 'pending', slipPath: path, recordedBy: 'สมาชิกแจ้งชำระ',
             },
         });
+        void notifySite.payment(acc.name, amount, months);
         res.status(201).json(await view(acc.id));
     } catch (e) { fail(res, e, 'แจ้งชำระไม่สำเร็จ'); }
 };
@@ -340,6 +342,7 @@ export const cancelMyMembership = async (req: MemberRequest, res: Response) => {
         });
         if (m.memberId) await prisma.member.update({ where: { id: m.memberId }, data: { status: 'ยกเลิก' } });
         await mail.cancelled(m, reason, false);
+        void notifySite.cancelled(m.name, reason);
         res.json({ ok: true });
     } catch (e) { fail(res, e, 'ยกเลิกสมาชิกไม่สำเร็จ'); }
 };
@@ -360,7 +363,8 @@ export const resubmit = async (req: MemberRequest, res: Response) => {
             where: { id: req.member!.id },
             data: { ...r.account, memberId, status, submittedAt: now, reviewNote: null, reviewedAt: rules.autoApprove ? now : null, reviewedBy: rules.autoApprove ? 'อนุมัติอัตโนมัติ' : null },
         });
-        if (rules.autoApprove) await mail.approved(m, rules.approvedMessage, rules.feeGraceDays ?? 7); else await mail.received(m);
+        if (rules.autoApprove) await mail.approved(m, rules.approvedMessage, rules.feeGraceDays ?? 7);
+        else { await mail.received(m); void notifySite.application(m.name, true); }
         res.json(await view(m.id));
     } catch (e) { fail(res, e, 'ส่งใบสมัครไม่สำเร็จ'); }
 };
@@ -382,6 +386,7 @@ export const createThread = async (req: MemberRequest, res: Response) => {
         const t = await prisma.siteThread.create({
             data: { board, title, body, tag, memberId: m.id, authorName: yc ? anonymousName(m.id) : m.name, status: yc ? 'pending' : 'published' },
         });
+        void notifySite.thread(t.title, t.authorName, yc);
         res.status(201).json({ id: t.id, board: t.board, status: t.status });
     } catch (e) { fail(res, e, 'ตั้งกระทู้ไม่สำเร็จ'); }
 };
@@ -398,6 +403,7 @@ export const createComment = async (req: MemberRequest, res: Response) => {
         const c = await prisma.siteComment.create({
             data: { threadId: thread.id, body, memberId: m.id, authorName: thread.board === 'youth-care' ? anonymousName(m.id) : m.name },
         });
+        void notifySite.comment(thread.title, c.authorName);
         res.status(201).json({ id: c.id });
     } catch (e) { fail(res, e, 'ส่งความคิดเห็นไม่สำเร็จ'); }
 };

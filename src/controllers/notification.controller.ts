@@ -13,7 +13,10 @@ export const getNotificationSettings = async (req: AuthRequest, res: Response) =
         res.json({
             publicKey: vapidPublicKey(),
             email: me?.email ?? null,
-            events: (Object.keys(NOTIFY_EVENTS) as NotifyEvent[]).map(key => ({ key, ...NOTIFY_EVENTS[key] })),
+            // staff-only events are listed for people who hold that permission this year
+            events: (Object.keys(NOTIFY_EVENTS) as NotifyEvent[])
+                .filter(key => { const perm = NOTIFY_EVENTS[key].perm; return !perm || req.user!.role === 'SUPER_ADMIN' || (req.user!.permissions ?? []).some(x => x === perm || x === 'all'); })
+                .map(key => ({ key, label: NOTIFY_EVENTS[key].label, group: NOTIFY_EVENTS[key].group })),
             prefs: prefsOf(me?.notifyPrefs),
             devices: (me?.pushSubscriptions ?? []).map(d => ({ id: d.id, endpoint: d.endpoint, userAgent: d.userAgent, createdAt: d.createdAt })),
         });

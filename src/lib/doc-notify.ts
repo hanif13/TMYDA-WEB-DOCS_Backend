@@ -4,7 +4,7 @@ import { documentTitle, sameDept, SIGNER_FLOW } from './docflow';
 import { mayActOnStep } from './docflow-config';
 import { typeId } from './pdf/templates';
 import { thaiYearNow } from './pdf/thai';
-import { notify } from './notify';
+import { notify, staffWith } from './notify';
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -80,23 +80,27 @@ export async function notifyIssued(requestId: string, actorId?: string) {
     } catch (e) { console.error('[notify] issued', e); }
 }
 
-// ─── Media posts ─────────────────────────────────────────────
-/** Media reviewers of the current year (media.review), plus the super admin(s). */
-async function mediaReviewers() {
-    const year = thaiYearNow();
-    const users = await prisma.user.findMany({
-        where: { OR: [{ role: 'SUPER_ADMIN' }, { years: { some: { thaiYear: year, access: 'edit', permissions: { hasSome: ['media.review', 'all'] } } } }] },
-        select: { id: true },
-    });
-    return users.map(u => u.id);
+/** A request of a type the secretary issues directly (no approval chain, no signer) was sent in. */
+export async function notifyDocNewDirect(requestId: string, actorId?: string) {
+    try {
+        const r = await prisma.documentRequest.findUnique({ where: { id: requestId }, select: { thaiYear: true } });
+        const info = await requestInfo(requestId);
+        if (!r || !info) return;
+        await notify(await staffWith('documents.edit', r.thaiYear), 'doc_new_direct', {
+            title: 'มีคำขอเอกสารใหม่รอออกเลข',
+            body: `${info.requestType}: ${info.title} — จาก ${info.requestedBy}`,
+            url: '/documents?tab=pending', tag: `req-${requestId}`,
+        }, { except: actorId });
+    } catch (e) { console.error('[notify] new direct', e); }
 }
 
+// ─── Media posts ─────────────────────────────────────────────
 export async function notifyMediaPending(postId: string, actorId?: string) {
     try {
         const p = await prisma.mediaPost.findUnique({ where: { id: postId }, select: { title: true, department: true, publishAt: true } });
         if (!p) return;
         const when = p.publishAt.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        await notify(await mediaReviewers(), 'media_pending', {
+        await notify(await staffWith('media.review', thaiYearNow()), 'media_pending', {
             title: 'มีงานสื่อรอตรวจ', body: `${short(p.title)} — ${p.department} · ลง ${when}`, url: '/media-review', tag: `media-${postId}`,
         }, { except: actorId });
     } catch (e) { console.error('[notify] media pending', e); }

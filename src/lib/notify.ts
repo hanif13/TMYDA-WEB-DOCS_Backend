@@ -7,29 +7,48 @@ import webpush from 'web-push';
 import { prisma } from './prisma';
 import { sendMemberEmail } from './site-mail';
 
-export const NOTIFY_EVENTS = {
-    doc_action: { label: 'มีเอกสารรอคุณอนุมัติหรือลงนาม', group: 'เอกสาร' },
-    doc_returned: { label: 'คำขอเอกสารของคุณถูกส่งกลับแก้ไข / มีการขอแก้ไข', group: 'เอกสาร' },
-    doc_issued: { label: 'เอกสารของคุณอนุมัติครบ ออกเลขแล้ว', group: 'เอกสาร' },
-    media_pending: { label: 'มีงานสื่อส่งมารอตรวจ', group: 'งานสื่อ' },
-    media_result: { label: 'งานสื่อของคุณผ่านการตรวจ / ถูกส่งกลับ', group: 'งานสื่อ' },
-} as const;
-export type NotifyEvent = keyof typeof NOTIFY_EVENTS;
+type EventDef = { label: string; group: string; /** shown only to people with this permission (null = everyone) */ perm: string | null; def?: Channel };
 export type Channel = { push: boolean; email: 'fallback' | 'always' | 'never' };
 /** push on; email only when the person has no device with notifications on */
 export const DEFAULT_CHANNEL: Channel = { push: true, email: 'fallback' };
+
+export const NOTIFY_EVENTS = {
+    doc_action: { label: 'มีเอกสารรอคุณอนุมัติหรือลงนาม', group: 'เอกสาร', perm: null },
+    doc_returned: { label: 'คำขอเอกสารของคุณถูกส่งกลับแก้ไข / มีการขอแก้ไข', group: 'เอกสาร', perm: null },
+    doc_issued: { label: 'เอกสารของคุณอนุมัติครบ ออกเลขแล้ว', group: 'เอกสาร', perm: null },
+    doc_new_direct: { label: 'มีคำขอเอกสารใหม่รอฝ่ายเลขาออกเลข', group: 'เอกสาร', perm: 'documents.edit' },
+    media_pending: { label: 'มีงานสื่อส่งมารอตรวจ', group: 'งานสื่อ', perm: 'media.review' },
+    media_result: { label: 'งานสื่อของคุณผ่านการตรวจ / ถูกส่งกลับ', group: 'งานสื่อ', perm: null },
+    member_application: { label: 'มีใบสมัครสมาชิกใหม่รออนุมัติ', group: 'สมาชิก', perm: 'site_members.edit' },
+    member_payment: { label: 'สมาชิกแจ้งชำระค่าบำรุง (รอตรวจสลิป)', group: 'สมาชิก', perm: 'members.edit' },
+    member_cancelled: { label: 'สมาชิกยกเลิกการเป็นสมาชิกเอง', group: 'สมาชิก', perm: 'site_members.edit' },
+    webboard_question: { label: 'มีคำถาม Youth Care ใหม่รอตรวจ', group: 'เว็บบอร์ด', perm: 'website.edit' },
+    webboard_thread: { label: 'มีกระทู้ใหม่ในเว็บบอร์ด', group: 'เว็บบอร์ด', perm: 'website.edit' },
+    webboard_comment: { label: 'มีความคิดเห็นใหม่ในเว็บบอร์ด', group: 'เว็บบอร์ด', perm: 'website.edit', def: { push: false, email: 'never' } },
+} satisfies Record<string, EventDef>;
+export type NotifyEvent = keyof typeof NOTIFY_EVENTS;
 
 export function prefsOf(raw: unknown): Record<NotifyEvent, Channel> {
     const saved = (raw && typeof raw === 'object' ? raw : {}) as Record<string, Partial<Channel>>;
     const out = {} as Record<NotifyEvent, Channel>;
     for (const k of Object.keys(NOTIFY_EVENTS) as NotifyEvent[]) {
         const s = saved[k] ?? {};
+        const d: Channel = (NOTIFY_EVENTS[k] as EventDef).def ?? DEFAULT_CHANNEL;
         out[k] = {
-            push: typeof s.push === 'boolean' ? s.push : DEFAULT_CHANNEL.push,
-            email: s.email === 'always' || s.email === 'never' || s.email === 'fallback' ? s.email : DEFAULT_CHANNEL.email,
+            push: typeof s.push === 'boolean' ? s.push : d.push,
+            email: s.email === 'always' || s.email === 'never' || s.email === 'fallback' ? s.email : d.email,
         };
     }
     return out;
+}
+
+/** Staff who hold a permission in the current year (or 'all'), plus the super admin(s). */
+export async function staffWith(perm: string, year: number): Promise<string[]> {
+    const users = await prisma.user.findMany({
+        where: { OR: [{ role: 'SUPER_ADMIN' }, { years: { some: { thaiYear: year, access: 'edit', permissions: { hasSome: [perm, 'all'] } } } }] },
+        select: { id: true },
+    });
+    return users.map(u => u.id);
 }
 
 const PORTAL_URL = () => (process.env.PORTAL_URL || (process.env.CORS_ORIGIN || 'http://localhost:3000').split(',')[0].trim()).replace(/\/$/, '');
