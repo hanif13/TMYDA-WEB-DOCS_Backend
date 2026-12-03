@@ -11,6 +11,7 @@ import { storagePathFromUrl, uploadFile } from '../lib/file-storage';
 import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { SIGNER_FLOW, chainOf, issueRequest, openRevision, reissue, renderRequest, revisionsOf, sameDept, type Revision } from '../lib/docflow';
 import { DOC_TYPES, typeId } from '../lib/pdf/templates';
+import { notifyIssued, notifyPending, notifyReturned } from '../lib/doc-notify';
 import { DEFAULT_TITLE, DEFAULT_TYPES, ROLE_LABEL, ROLE_PERMISSION, STEP_ROLES, getYearFlow, maySign, mayActOnStep, resetYearFlow, saveYearFlow, stepTitle } from '../lib/docflow-config';
 
 const fail = (res: Response, err: unknown, msg: string) => {
@@ -107,6 +108,7 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
                 }),
                 prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รอลงนาม' } }),
             ]);
+            void notifyPending(r.id, req.user!.userId);
             return res.json({ ok: true, status: 'รอลงนาม', signer: { id: signer.id, name: signer.name } });
         }
 
@@ -129,6 +131,7 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
                     ...r.steps.map(s => prisma.approvalStep.update({ where: { id: s.id }, data: { ...clear, status: s.step === 1 ? 'pending' : 'waiting' } })),
                     prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
                 ]);
+                void notifyPending(r.id, req.user!.userId);
                 return res.json({ ok: true, status: 'รออนุมัติ', restarted: true });
             }
             await prisma.$transaction([
@@ -136,6 +139,7 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
                 prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
             ]);
         }
+        void notifyPending(r.id, req.user!.userId);
         res.json({ ok: true, status: 'รออนุมัติ' });
     } catch (e) { fail(res, e, 'ส่งคำขอไม่สำเร็จ'); }
 };
@@ -236,10 +240,12 @@ export const approveStep = async (req: AuthRequest, res: Response) => {
         const next = await prisma.approvalStep.findFirst({ where: { requestId: step.requestId, step: { gt: step.step } }, orderBy: { step: 'asc' } });
         if (next) {
             await prisma.approvalStep.update({ where: { id: next.id }, data: { status: 'pending' } });
+            void notifyPending(step.requestId, me.id);
             return res.json({ ok: true, next: next.role });
         }
         try {
             const doc = await issueRequest(step.requestId, step.role === 'signer' ? { name: me.name, position: myPosition, signatureUrl: me.signatureUrl } : null);
+            void notifyIssued(step.requestId, me.id);
             res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
         } catch (e) {
             await prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'pending', actorId: null, actorName: null, actorPosition: null, signatureUrl: null, note: null, attachmentUrls: [], actedAt: null } });
@@ -261,6 +267,7 @@ export const returnStep = async (req: AuthRequest, res: Response) => {
             prisma.approvalStep.update({ where: { id: step.id }, data: { status: 'returned', note, restart, actorId: req.user!.userId, actorName: me?.name, actorPosition: me?.position, actedAt: new Date() } }),
             prisma.documentRequest.update({ where: { id: step.requestId }, data: { status: 'ส่งกลับแก้ไข' } }),
         ]);
+        void notifyReturned(step.requestId, note, me?.name, req.user!.userId);
         res.json({ ok: true, restart });
     } catch (e) { fail(res, e, 'ส่งกลับแก้ไขไม่สำเร็จ'); }
 };
@@ -289,6 +296,7 @@ export const issueDirect = async (req: AuthRequest, res: Response) => {
         if (SIGNER_FLOW.has(type)) return res.status(400).json({ error: 'เอกสารประเภทนี้ต้องให้ผู้ลงนามอนุมัติ' });
         if ((await chainOf(type, r.thaiYear)) && r.steps.length) return res.status(400).json({ error: 'เอกสารนี้อยู่ในขั้นตอนอนุมัติ' });
         const doc = await issueRequest(r.id, null);
+        void notifyIssued(r.id, req.user!.userId);
         res.json({ ok: true, docNo: doc.docNo, filePath: doc.filePath });
     } catch (e) { fail(res, e, 'ออกเอกสารไม่สำเร็จ'); }
 };
@@ -319,6 +327,7 @@ export const reviseRequest = async (req: AuthRequest, res: Response) => {
             ...(last ? [prisma.approvalStep.update({ where: { id: last.id }, data: { status: 'returned', note: `ขอแก้ไขเอกสาร: ${reason}`, restart: true, actorId: req.user!.userId, actorName: me?.name, actorPosition: me?.position, actedAt: new Date() } })] : []),
             prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'ส่งกลับแก้ไข', revisions: [...revisions, entry] as any } }),
         ]);
+        void notifyReturned(r.id, reason, me?.name, req.user!.userId, true);
         res.json({ ok: true, revision: entry.no });
     } catch (e) { fail(res, e, 'ขอแก้ไขเอกสารไม่สำเร็จ'); }
 };

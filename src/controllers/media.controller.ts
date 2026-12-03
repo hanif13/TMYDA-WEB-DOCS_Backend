@@ -9,6 +9,7 @@ import { AuthRequest } from '../middleware/auth.middleware';
 import { hasPermission } from '../config/permissions.config';
 import { collectStorageUrls, deleteUnreferencedFiles, storagePathFromUrl } from '../lib/storage-cleanup';
 import { readSettings } from './site.controller';
+import { notifyMediaPending, notifyMediaResult } from '../lib/doc-notify';
 
 /** Two posts on the same channel closer than this are flagged as a clash. */
 const CLASH_WINDOW_MIN = Number(process.env.MEDIA_CLASH_WINDOW_MIN || 120);
@@ -139,6 +140,7 @@ export const createPost = async (req: AuthRequest, res: Response) => {
             data: { ...data, requestedById: req.user!.userId, status: submit ? 'pending' : 'draft', submittedAt: submit ? new Date() : null },
             include,
         });
+        if (submit) void notifyMediaPending(post.id, req.user!.userId);
         return res.status(201).json({ ...post, clashes: await findClashes(post.channels, post.publishAt, post.id) });
     } catch (e) {
         console.error('createPost', e);
@@ -163,6 +165,7 @@ export const updatePost = async (req: AuthRequest, res: Response) => {
             include,
         });
         deleteUnreferencedFiles(post.attachmentUrls.filter(u => !updated.attachmentUrls.includes(u)));
+        if (submit) void notifyMediaPending(post.id, req.user!.userId);
         return res.json({ ...updated, clashes: await findClashes(updated.channels, updated.publishAt, updated.id) });
     } catch (e) {
         console.error('updatePost', e);
@@ -177,6 +180,7 @@ export const submitPost = async (req: AuthRequest, res: Response) => {
         data: { status: 'pending', submittedAt: new Date() },
     });
     if (!r.count) return res.status(409).json({ error: 'ส่งตรวจไม่ได้ (ไม่พบ หรือส่งไปแล้ว)' });
+    void notifyMediaPending(String(req.params.id), req.user!.userId);
     return res.json({ ok: true });
 };
 
@@ -189,6 +193,7 @@ export const approvePost = async (req: AuthRequest, res: Response) => {
         data: { status: 'approved', note: req.body?.note ? String(req.body.note).trim() : null, reviewedById: req.user!.userId, reviewedAt: new Date(), ...(publishAt ? { publishAt } : {}) },
     });
     if (!r.count) return res.status(409).json({ error: 'งานนี้ไม่ได้อยู่ในสถานะรอตรวจ' });
+    void notifyMediaResult(String(req.params.id), true, req.user!.userId);
     return res.json({ ok: true });
 };
 
@@ -201,6 +206,7 @@ export const returnPost = async (req: AuthRequest, res: Response) => {
         data: { status: 'returned', note, reviewedById: req.user!.userId, reviewedAt: new Date() },
     });
     if (!r.count) return res.status(409).json({ error: 'ส่งกลับแก้ไขไม่ได้ในสถานะปัจจุบัน' });
+    void notifyMediaResult(String(req.params.id), false, req.user!.userId);
     return res.json({ ok: true });
 };
 

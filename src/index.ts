@@ -27,6 +27,7 @@ import eventRoutes from './routes/event.routes';
 import memberRoutes from './routes/member.routes';
 import filesRoutes from './routes/files.routes';
 import mediaRoutes from './routes/media.routes';
+import notificationRoutes from './routes/notification.routes';
 import { memberAdminRoutes, memberRoutes as siteMemberRoutes } from './routes/site-member.routes';
 import { siteAdminRoutes, sitePublicRoutes } from './routes/site.routes';
 
@@ -83,6 +84,7 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/transliteration', transliterationRoutes);
 app.use('/api/logs', activityLogRoutes);
 app.use('/api/events', eventRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.use('/api/members', memberRoutes);
 app.use('/api/media-posts', mediaRoutes);
 app.use('/api/site', siteAdminRoutes);      // จัดการเว็บไซต์หลัก (admin)
