@@ -22,6 +22,7 @@ import path from 'path';
 
 
 
+import systemSettingsRoutes from './routes/system-settings.routes';
 import activityLogRoutes from './routes/activityLog.routes';
 import eventRoutes from './routes/event.routes';
 import memberRoutes from './routes/member.routes';
@@ -83,6 +84,7 @@ app.use('/api/committee', committeeRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/transliteration', transliterationRoutes);
 app.use('/api/logs', activityLogRoutes);
+app.use('/api/system-settings', systemSettingsRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/members', memberRoutes);
