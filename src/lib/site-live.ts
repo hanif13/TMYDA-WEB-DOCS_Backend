@@ -35,9 +35,9 @@ export function siteChanged() {
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
         timer = null;
-        version = String(Date.now());
-        await revalidateSite();   // the cache is fresh before the pages ask for it again
+        version = String(Date.now());   // web 1 keys its cache by this version, so its next render is fresh
         broadcast();
+        await revalidateSite();         // also clear web 1's cache (old entries) when the shared secret is set
     }, 400);
 }
 
@@ -48,6 +48,13 @@ export function watchSiteChanges(req: Request, res: Response, next: NextFunction
         res.on('finish', () => { if (res.statusCode < 400) siteChanged(); });
     }
     next();
+}
+
+/** GET /api/public/version — the current content version; web 1 adds it to its cached requests, so a change
+ * in web 2 means fresh data at once even if the cache-clearing call above did not reach web 1. */
+export function liveVersion(_req: Request, res: Response) {
+    res.set('Cache-Control', 'no-store');
+    res.json({ v: version });
 }
 
 /** GET /api/public/live — one event per change; the first message carries the current version. */
