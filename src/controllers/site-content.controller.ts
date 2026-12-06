@@ -433,6 +433,19 @@ export const deleteCategory = async (req: AuthRequest, res: Response) => {
 
 // ─── Read counter (เนื้อหายอดนิยม on the website) ─────────────
 // POST /api/public/content/:type/:slug/view — web 1 calls it once per visitor session per item.
+/** GET /api/public/views/:type — current read counts { slug: views } (never cached; pages overlay them on cached lists). */
+export const publicViewCounts = async (req: Request, res: Response) => {
+    try {
+        const type = String(req.params.type);
+        if (!COUNTED_TYPES.includes(type)) return res.status(404).json({ error: 'ไม่พบ' });
+        const rows = await prisma.$queryRaw<{ slug: string; views: number }[]>`
+            SELECT slug, COALESCE((data->>'views')::int, 0) AS views
+              FROM "SiteContent" WHERE type = ${type} AND "isPublished" = true`;
+        res.set('Cache-Control', 'no-store');
+        res.json(Object.fromEntries(rows.map((r) => [r.slug, Number(r.views)])));
+    } catch (e) { fail(res, e, 'โหลดจำนวนการเข้าชมไม่สำเร็จ'); }
+};
+
 export const countView = async (req: Request, res: Response) => {
     try {
         const type = String(req.params.type), slug = String(req.params.slug);

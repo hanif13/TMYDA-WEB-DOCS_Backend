@@ -74,6 +74,7 @@ sitePublicRoutes.get('/announcements/:id', site.publicAnnouncementDetail);
 sitePublicRoutes.get('/announcements/:id/file', site.publicAnnouncementFile);
 sitePublicRoutes.get('/committee', site.publicCommittee);
 sitePublicRoutes.get('/categories', content.getCategories);
+sitePublicRoutes.get('/views/:type', content.publicViewCounts);
 sitePublicRoutes.get('/content/:type', content.publicContentList);
 sitePublicRoutes.get('/content/:type/:slug', content.publicContentDetail);
 // one visitor cannot inflate the counter: 60 counts / 10 min per IP
