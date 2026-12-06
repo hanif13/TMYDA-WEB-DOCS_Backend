@@ -7,6 +7,7 @@ import { parse } from 'csv-parse/sync';
 import { getDefaultPermissions, hasPermission, normalizeRole, PERMISSION_CATALOG, PERMISSION_PRESETS, ROLE_LABELS, ROLE_PRESETS, ROLES } from '../config/permissions.config';
 import { yearsOf } from '../lib/year-access';
 import { passwordProblem } from '../lib/security';
+import { signStaffToken } from './auth.controller';
 import { userDirectory } from '../lib/user-directory';
 
 /**
@@ -200,6 +201,7 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
             const pwErr = passwordProblem(password);
             if (pwErr) return res.status(400).json({ error: pwErr });
             account.passwordHash = await bcrypt.hash(password, 10);
+            account.tokenVersion = { increment: 1 }; // signs the person out everywhere
         }
         // nobody raises their own role / permissions (a super admin does that for them)
         if (id === req.user!.userId && !isSuper(req) && (role || Array.isArray(permissions))) {
@@ -309,12 +311,13 @@ export const changePassword = async (req: AuthRequest, res: Response) => {
         }
 
         const newHash = await bcrypt.hash(newPassword, 10);
-        await prisma.user.update({
+        // other devices are signed out; this one gets a fresh token
+        const updated = await prisma.user.update({
             where: { id: userId },
-            data: { passwordHash: newHash }
+            data: { passwordHash: newHash, tokenVersion: { increment: 1 } }
         });
 
-        return res.json({ message: 'เปลี่ยนรหัสผ่านสำเร็จ' });
+        return res.json({ message: 'เปลี่ยนรหัสผ่านสำเร็จ', token: signStaffToken(updated) });
     } catch (error) {
         console.error("Error changing password:", error);
         return res.status(500).json({ error: "Failed to change password" });
@@ -518,7 +521,7 @@ export const bulkUploadUsers = async (req: AuthRequest, res: Response) => {
                         where: { id: existingUser.id },
                         data: {
                             name: name || username,
-                            ...(passwordHash ? { passwordHash } : {}),
+                            ...(passwordHash ? { passwordHash, tokenVersion: { increment: 1 } } : {}),
                             role: targetRole,
                             departmentId: deptId || existingUser.departmentId,
                             subDepartment: subDeptName || existingUser.subDepartment,

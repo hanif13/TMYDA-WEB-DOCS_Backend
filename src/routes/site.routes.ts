@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { limiter } from '../lib/security';
+import { limiter, rejectUnsafeLinks } from '../lib/security';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import * as site from '../controllers/site.controller';
 import * as content from '../controllers/site-content.controller';
 
 // ─── Admin: /api/site/* (จัดการเว็บไซต์หลัก) ────────────────
 export const siteAdminRoutes = Router();
+// every link an admin types (buttons, partners, map, banners, social pages) must be a safe web link
+siteAdminRoutes.use(rejectUnsafeLinks);
 const view = [authenticateToken as any, authorizePermission('website.view') as any];
 const edit = [authenticateToken as any, authorizePermission('website.edit') as any];
 const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });

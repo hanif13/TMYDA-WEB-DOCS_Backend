@@ -46,6 +46,10 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         if (!userInDb) {
             return res.status(403).json({ error: 'บัญชีผู้ใช้นี้ถูกระงับหรือลบออกจากระบบแล้ว' });
         }
+        // the password was changed/reset after this token was issued
+        if ((decoded.v ?? 0) !== userInDb.tokenVersion) {
+            return res.status(401).json({ error: 'รหัสผ่านถูกเปลี่ยนแล้ว กรุณาเข้าสู่ระบบใหม่' });
+        }
 
         // Sync fresh data from DB (in case admin changed their role mid-session)
         req.user = {

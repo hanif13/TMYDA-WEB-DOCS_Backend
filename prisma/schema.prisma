@@ -49,6 +49,8 @@ model User {
   pushSubscriptions PushSubscription[]
   /// notification choices per event: { "<event>": { "push": bool, "email": bool } } — missing = defaults
   notifyPrefs      Json              @default("{}")
+  /// raised on every password change/reset — older login tokens stop working
+  tokenVersion     Int               @default(0)
 }
 
 model Department {

@@ -4,6 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import puppeteer, { Browser } from 'puppeteer-core';
+import { signOwnFileLinks } from '../file-storage';
 
 const ASSETS = path.join(__dirname, '..', '..', '..', 'assets', 'pdf');
 
@@ -82,7 +83,8 @@ ${BASE_CSS}
     const b = await getBrowser();
     const page = await b.newPage();
     try {
-        await page.setContent(html, { waitUntil: 'load', timeout: 60_000 });
+        // signatures live in a private folder: give the browser signed links instead of /files URLs
+        await page.setContent(await signOwnFileLinks(html), { waitUntil: 'load', timeout: 60_000 });
         // Wait for fonts and for every image (signatures, photos) to finish or fail.
         // (a string, so the TypeScript build does not rewrite it into helpers missing in the page)
         await page.evaluate(`Promise.all([document.fonts.ready, ...Array.from(document.images).map(img =>

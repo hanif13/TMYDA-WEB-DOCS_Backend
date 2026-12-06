@@ -4,6 +4,15 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { staffLockedFor, staffLoginFailed, staffLoginSucceeded } from '../lib/security';
 
+/** Staff login token (24h). v = the account's tokenVersion, so a password change ends older tokens. */
+export function signStaffToken(user: { id: string; username: string; role: string; permissions: string[]; tokenVersion: number }) {
+    return jwt.sign(
+        { userId: user.id, username: user.username, role: user.role, permissions: user.permissions, v: user.tokenVersion },
+        process.env.JWT_SECRET as string,
+        { expiresIn: '24h' }
+    );
+}
+
 // compared against when the username does not exist, so both cases take the same time
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-0', 10);
 
@@ -36,16 +45,7 @@ export const login = async (req: Request, res: Response) => {
             return res.status(500).json({ error: 'เซิร์ฟเวอร์ยังไม่พร้อมใช้งาน' });
         }
 
-        const token = jwt.sign(
-            { 
-                userId: user.id, 
-                username: user.username, 
-                role: user.role,
-                permissions: user.permissions 
-            },
-            secret,
-            { expiresIn: '24h' }
-        );
+        const token = signStaffToken(user);
 
         // Rights shown right after login = the latest year this person works in
         // (the portal refreshes them for the year it opens; the API always re-checks)

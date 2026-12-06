@@ -32,14 +32,21 @@ function filesBaseUrl(): string {
     return (process.env.FILES_BASE_URL || `http://localhost:${process.env.PORT || 4000}`).replace(/\/+$/, '');
 }
 
+// Types a browser would run as a page (HTML, SVG, scripts). The content type comes from the uploader,
+// so these are stored as a plain download instead of being opened as a web page.
+const ACTIVE_TYPES = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/(x-)?javascript)\b/i;
+
 /** Upload a file and return the URL to store in the database. */
 export async function uploadFile(path: string, body: Buffer, contentType?: string): Promise<string> {
+    const active = !!contentType && ACTIVE_TYPES.test(contentType);
+    if (active) contentType = 'application/octet-stream';
     if (s3) {
         await s3.send(new PutObjectCommand({
             Bucket: process.env.S3_BUCKET,
             Key: path,
             Body: body,
             ContentType: contentType,
+            ...(active ? { ContentDisposition: 'attachment' } : {}),
         }));
         return `${filesBaseUrl()}${FILES_ROUTE_PREFIX}${path}`;
     }
@@ -56,6 +63,20 @@ export async function signedDownloadUrl(path: string, expiresInSeconds = 3600): 
     return getSignedUrl(s3, new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: path }), {
         expiresIn: expiresInSeconds,
     });
+}
+
+/**
+ * For server-side rendering (PDFs): our own /files links in a piece of HTML → short-lived signed
+ * bucket links, so private files (signatures) load without a staff login. `&` is HTML-escaped.
+ */
+export async function signOwnFileLinks(html: string, expiresInSeconds = 600): Promise<string> {
+    if (!s3) return html;
+    const base = `${filesBaseUrl()}${FILES_ROUTE_PREFIX}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`${base}([a-z]+/[A-Za-z0-9._-]+)`, 'g');
+    const paths = [...new Set([...html.matchAll(re)].map(m => m[1]))].filter(isSafeStoragePath);
+    if (!paths.length) return html;
+    const signed = new Map(await Promise.all(paths.map(async p => [p, (await signedDownloadUrl(p, expiresInSeconds)).replace(/&/g, '&amp;')] as const)));
+    return html.replace(re, (all, p) => signed.get(p) ?? all);
 }
 
 /** Delete files by their path inside the bucket. */

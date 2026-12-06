@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { login } from '../controllers/auth.controller';
 import { limiter } from '../lib/security';
+import { authenticateToken, AuthRequest } from '../middleware/auth.middleware';
+import { prisma } from '../lib/prisma';
+import { clearFileCookie, issueFileCookie } from '../lib/file-session';
 
 const router = Router();
 
@@ -12,5 +15,14 @@ const loginLimiter = limiter({
 });
 
 router.post('/login', loginLimiter, login);
+
+// Cookie that lets this browser open private files (documents, finance, signatures) — see lib/file-session
+router.post('/file-session', authenticateToken as any, async (req: AuthRequest, res) => {
+    const u = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { id: true, tokenVersion: true } });
+    if (!u) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบใหม่' });
+    issueFileCookie(res, u);
+    res.json({ ok: true });
+});
+router.delete('/file-session', (_req, res) => { clearFileCookie(res); res.json({ ok: true }); });
 
 export default router;

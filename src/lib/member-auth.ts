@@ -29,6 +29,11 @@ export async function memberAuth(req: MemberRequest, res: Response, next: NextFu
         if (!m || m.tokenVersion !== p.v || m.status !== 'approved') {
             return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบใหม่' });
         }
+        // Accounts made by the member team start with the phone number as password: until it is
+        // changed the session can only read the profile and set a new password.
+        if (m.mustChangePassword && !(req.method === 'GET' && req.path === '/me') && !(req.method === 'POST' && req.path === '/me/password')) {
+            return res.status(403).json({ code: 'must-change-password', error: 'กรุณาตั้งรหัสผ่านใหม่ในหน้าโปรไฟล์ก่อนใช้งาน' });
+        }
         req.member = m;
         next();
     } catch {

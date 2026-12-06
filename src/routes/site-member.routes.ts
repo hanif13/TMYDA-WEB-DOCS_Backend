@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { limiter } from '../lib/security';
+import { globalLimiter, limiter, proxyConfigured } from '../lib/security';
 import multer from 'multer';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import * as emailTpl from '../controllers/email-template.controller';
@@ -12,14 +12,20 @@ import { memberCourseDetail } from '../controllers/site-content.controller';
 // Requests come from the public website server; the key includes the email so one
 // busy network does not block everyone, while repeated attempts on one account are slowed.
 const limit = (max: number) => limiter({ windowMs: 15 * 60 * 1000, max, extraKey: req => String(req.body?.email || '').toLowerCase() });
+// Routes that send an email also have a site-wide daily cap (protects the mail quota).
+const DAY = 24 * 60 * 60 * 1000;
+const mailCap = (max: number) => globalLimiter({ windowMs: DAY, max });
+// per visitor, any email — only once web 1 passes the visitor's address (PROXY_SHARED_SECRET);
+// before that every visitor arrives from Vercel's address and would share this limit
+const perIp = (max: number) => proxyConfigured ? limiter({ windowMs: 60 * 60 * 1000, max }) : ((_req: unknown, _res: unknown, next: () => void) => next());
 
 // ─── /api/member/* (สมาชิกเว็บไซต์) ─────────────────────────
 export const memberRoutes = Router();
-memberRoutes.post('/register', limit(10), m.register);
+memberRoutes.post('/register', perIp(5), limit(10), mailCap(60), m.register);
 memberRoutes.post('/verify', limit(30), m.verifyEmail);
-memberRoutes.post('/resend-verification', limit(5), m.resendVerification);
+memberRoutes.post('/resend-verification', perIp(10), limit(5), mailCap(40), m.resendVerification);
 memberRoutes.post('/login', limit(20), m.login);
-memberRoutes.post('/forgot-password', limit(5), m.forgotPassword);
+memberRoutes.post('/forgot-password', perIp(10), limit(5), mailCap(40), m.forgotPassword);
 memberRoutes.post('/reset-password', limit(10), m.resetPassword);
 
 memberRoutes.post('/unsubscribe', limit(20), mailing.unsubscribe);
