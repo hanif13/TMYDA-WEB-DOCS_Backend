@@ -38,6 +38,7 @@ const PORT = process.env.PORT || 4000;
 // Middleware
 import { context } from './lib/context';
 import { startEventReminders } from './lib/event-reminders';
+import { liveStream, watchSiteChanges } from './lib/site-live';
 
 // Security headers (no X-Powered-By, nosniff, HSTS …). Web 2 shows PDFs from /files inside an
 // iframe, so framing is allowed for the web-2 origins only (frame-ancestors) and the CSP is kept
@@ -67,6 +68,10 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use((req, res, next) => {
     context.run({}, next);
 });
+
+// Web 1 live updates: notice admin changes, and stream them to open web-1 pages (lib/site-live)
+app.use(watchSiteChanges);
+app.get('/api/public/live', liveStream);
 
 // Health check
 app.get('/api', (req, res) => {
