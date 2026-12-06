@@ -437,10 +437,12 @@ export const countView = async (req: Request, res: Response) => {
     try {
         const type = String(req.params.type), slug = String(req.params.slug);
         if (!COUNTED_TYPES.includes(type)) return res.status(404).json({ error: 'ไม่พบ' });
-        const n = await prisma.$executeRaw`
+        // returns the new total so the page can show it right away
+        const rows = await prisma.$queryRaw<{ views: number }[]>`
             UPDATE "SiteContent"
                SET data = jsonb_set(data, '{views}', to_jsonb(COALESCE((data->>'views')::numeric, 0) + 1), true)
-             WHERE type = ${type} AND slug = ${slug} AND "isPublished" = true`;
-        res.json({ ok: n > 0 });
+             WHERE type = ${type} AND slug = ${slug} AND "isPublished" = true
+         RETURNING (data->>'views')::int AS views`;
+        res.json({ ok: rows.length > 0, views: rows[0]?.views ?? null });
     } catch (e) { fail(res, e, 'นับการเข้าชมไม่สำเร็จ'); }
 };
