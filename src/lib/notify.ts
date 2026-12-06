@@ -24,6 +24,8 @@ export const NOTIFY_EVENTS = {
     member_cancelled: { label: 'สมาชิกยกเลิกการเป็นสมาชิกเอง', group: 'สมาชิก', perm: 'site_members.edit' },
     webboard_question: { label: 'มีคำถาม Youth Care ใหม่รอตรวจ', group: 'เว็บบอร์ด', perm: 'website.edit' },
     webboard_thread: { label: 'มีกระทู้ใหม่ในเว็บบอร์ด', group: 'เว็บบอร์ด', perm: 'website.edit' },
+    calendar_reminder: { label: 'การแจ้งเตือนนัดหมาย/กิจกรรมในปฏิทินที่คุณตั้งไว้', group: 'ปฏิทิน', perm: null },
+    calendar_shared: { label: 'มีคนแชร์นัดหมายให้คุณ / นัดที่แชร์ให้เปลี่ยนเวลาหรือถูกยกเลิก', group: 'ปฏิทิน', perm: null },
     webboard_comment: { label: 'มีความคิดเห็นใหม่ในเว็บบอร์ด', group: 'เว็บบอร์ด', perm: 'website.edit', def: { push: false, email: 'never' } },
 } satisfies Record<string, EventDef>;
 export type NotifyEvent = keyof typeof NOTIFY_EVENTS;

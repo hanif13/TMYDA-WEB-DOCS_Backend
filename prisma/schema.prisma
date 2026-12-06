@@ -22,35 +22,38 @@ model SubDepartment {
 }
 
 model User {
-  id               String            @id @default(uuid())
-  username         String            @unique
-  passwordHash     String
-  name             String
-  role             String            @default("VIEWER")
-  permissions      String[]          @default(["VIEW"])
-  departmentId     String?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  email            String?
-  facebook         String?
-  phoneNumber      String?
-  subDepartment    String?
-  signatureUrl     String? // ลายเซ็น (อัปโหลดครั้งเดียวในโปรไฟล์) ใช้ตอนอนุมัติ/ลงนามเอกสาร
-  position         String? // ตำแหน่งที่พิมพ์ใต้ลายเซ็น
-  documents        Document[]        @relation("DocumentUploader")
-  documentRequests DocumentRequest[] @relation("UserRequests")
-  approvalSteps    ApprovalStep[]    @relation("StepAssignee")
-  approvalActions  ApprovalStep[]    @relation("StepActor")
-  mediaPosts       MediaPost[]       @relation("MediaRequester")
-  mediaReviews     MediaPost[]       @relation("MediaReviewer")
-  years            UserYear[]
-  department       Department?       @relation(fields: [departmentId], references: [id])
-  activityLogs     ActivityLog[]
+  id                String             @id @default(uuid())
+  username          String             @unique
+  passwordHash      String
+  name              String
+  role              String             @default("VIEWER")
+  permissions       String[]           @default(["VIEW"])
+  departmentId      String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  email             String?
+  facebook          String?
+  phoneNumber       String?
+  subDepartment     String?
+  signatureUrl      String? // ลายเซ็น (อัปโหลดครั้งเดียวในโปรไฟล์) ใช้ตอนอนุมัติ/ลงนามเอกสาร
+  position          String? // ตำแหน่งที่พิมพ์ใต้ลายเซ็น
+  documents         Document[]         @relation("DocumentUploader")
+  documentRequests  DocumentRequest[]  @relation("UserRequests")
+  approvalSteps     ApprovalStep[]     @relation("StepAssignee")
+  approvalActions   ApprovalStep[]     @relation("StepActor")
+  mediaPosts        MediaPost[]        @relation("MediaRequester")
+  mediaReviews      MediaPost[]        @relation("MediaReviewer")
+  years             UserYear[]
+  department        Department?        @relation(fields: [departmentId], references: [id])
+  activityLogs      ActivityLog[]
   pushSubscriptions PushSubscription[]
+  createdEvents     Event[]            @relation("EventCreator")
+  eventShares       EventShare[]       @relation("EventShares")
+  eventReminders    EventReminder[]    @relation("EventReminders")
   /// notification choices per event: { "<event>": { "push": bool, "email": bool } } — missing = defaults
-  notifyPrefs      Json              @default("{}")
+  notifyPrefs       Json               @default("{}")
   /// raised on every password change/reset — older login tokens stop working
-  tokenVersion     Int               @default(0)
+  tokenVersion      Int                @default(0)
 }
 
 model Department {
@@ -109,22 +112,22 @@ model Document {
 }
 
 model DocumentRequest {
-  id            String    @id @default(uuid())
+  id            String         @id @default(uuid())
   requestType   String
   department    String
   requestedBy   String
-  status        String    @default("รอดำเนินการ")
+  status        String         @default("รอดำเนินการ")
   fields        Json
   pdfPath       String?
-  thaiYear      Int       @default(2567)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  thaiYear      Int            @default(2567)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   resultDocId   String?
   requestedById String?
-  user          User?     @relation("UserRequests", fields: [requestedById], references: [id])
-  resultDoc     Document? @relation(fields: [resultDocId], references: [id])
+  user          User?          @relation("UserRequests", fields: [requestedById], references: [id])
+  resultDoc     Document?      @relation(fields: [resultDocId], references: [id])
   issuedAt      DateTime? // วันที่ออกเอกสาร (หลังลงนาม/อนุมัติครบ)
-  revisions     Json      @default("[]") // ขอแก้ไขเอกสารที่ออกแล้ว: [{ no, reason, byId, byName, at, previousPdf, previousIssuedAt, issuedAt? }] — เลขที่เอกสารเดิม
+  revisions     Json           @default("[]") // ขอแก้ไขเอกสารที่ออกแล้ว: [{ no, reason, byId, byName, at, previousPdf, previousIssuedAt, issuedAt? }] — เลขที่เอกสารเดิม
   steps         ApprovalStep[]
 
   @@index([thaiYear])
@@ -134,24 +137,24 @@ model DocumentRequest {
 // role: signer | unit_head | secretary | finance | office_director | director | transfer
 // status: waiting (ยังไม่ถึงคิว) | pending (รอพิจารณา) | approved | returned (ส่งกลับแก้ไข)
 model ApprovalStep {
-  id           String          @id @default(uuid())
-  requestId    String
-  request      DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  step         Int
-  role         String
-  assigneeId   String? // ผู้ลงนามที่ระบุตัว (เช่น ผู้ลงนามในหนังสือ) — ว่าง = ใครก็ได้ที่มีสิทธิ์ role นี้
-  assignee     User?           @relation("StepAssignee", fields: [assigneeId], references: [id])
-  status       String          @default("waiting")
-  actorId      String?
-  actor        User?           @relation("StepActor", fields: [actorId], references: [id])
-  actorName    String? // บันทึกชื่อ/ตำแหน่ง/ลายเซ็น ณ เวลาที่อนุมัติ
-  actorPosition String?
-  signatureUrl String?
-  note         String? // เหตุผลที่ส่งกลับ / หมายเหตุ
-  attachmentUrls String[]      @default([]) // เช่น สลิปโอนเงิน
-  restart      Boolean         @default(false) // ส่งกลับแบบเริ่มอนุมัติใหม่ตั้งแต่ขั้นแรก (แก้สาระสำคัญ)
-  actedAt      DateTime?
-  createdAt    DateTime        @default(now())
+  id             String          @id @default(uuid())
+  requestId      String
+  request        DocumentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  step           Int
+  role           String
+  assigneeId     String? // ผู้ลงนามที่ระบุตัว (เช่น ผู้ลงนามในหนังสือ) — ว่าง = ใครก็ได้ที่มีสิทธิ์ role นี้
+  assignee       User?           @relation("StepAssignee", fields: [assigneeId], references: [id])
+  status         String          @default("waiting")
+  actorId        String?
+  actor          User?           @relation("StepActor", fields: [actorId], references: [id])
+  actorName      String? // บันทึกชื่อ/ตำแหน่ง/ลายเซ็น ณ เวลาที่อนุมัติ
+  actorPosition  String?
+  signatureUrl   String?
+  note           String? // เหตุผลที่ส่งกลับ / หมายเหตุ
+  attachmentUrls String[]        @default([]) // เช่น สลิปโอนเงิน
+  restart        Boolean         @default(false) // ส่งกลับแบบเริ่มอนุมัติใหม่ตั้งแต่ขั้นแรก (แก้สาระสำคัญ)
+  actedAt        DateTime?
+  createdAt      DateTime        @default(now())
 
   @@unique([requestId, step])
   @@index([status, role])
@@ -280,20 +283,57 @@ model ActivityLog {
 model Event {
   id           String    @id @default(uuid())
   title        String
-  departmentId String
+  /// the organising unit — unit events only (private events have none)
+  departmentId String?
   date         DateTime
   endDate      DateTime?
   location     String?
   description  String?
   color        String?
   thaiYear     Int       @default(2569)
+  /// "unit" = ปฏิทินหน่วยงาน (everyone in the year sees it) · "private" = owner + people it is shared with
+  visibility   String    @default("unit")
+  createdById  String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  department Department @relation(fields: [departmentId], references: [id])
+  department Department?     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  createdBy  User?           @relation("EventCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  shares     EventShare[]
+  reminders  EventReminder[]
 
   @@index([thaiYear])
   @@index([date])
+  @@index([createdById])
+}
+
+/// People a private event is shared with (they see it and may set their own reminders)
+model EventShare {
+  eventId   String
+  userId    String
+  createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation("EventShares", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, userId])
+  @@index([userId])
+}
+
+/// One reminder of one person for one event: sent minutesBefore the start (0 = at the start)
+model EventReminder {
+  id            String    @id @default(uuid())
+  eventId       String
+  userId        String
+  minutesBefore Int
+  sentAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation("EventReminders", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId, minutesBefore])
+  @@index([sentAt])
 }
 
 model Member {
@@ -479,52 +519,52 @@ model SiteComment {
 // ─── สมาชิกเว็บไซต์หลัก (แยกจากผู้ใช้ระบบบริหาร User และทะเบียนสมาชิกองค์กร Member) ───
 // status: unverified (ยังไม่ยืนยันอีเมล) → pending (รอพิจารณา) → approved | rejected; suspended = ระงับ
 model SiteMember {
-  id              String            @id @default(uuid())
-  email           String            @unique
-  passwordHash    String
-  name            String
-  phone           String?
-  birthdate       DateTime?
-  province        String?
-  guardianName    String?
-  guardianPhone   String?
-  answers         Json              @default("[]") // [{question, answer}] ตามเงื่อนไขขณะสมัคร
-  accepted        Json              @default("[]") // ข้อตกลงที่ยอมรับขณะสมัคร
-  status          String            @default("unverified")
-  emailVerifiedAt DateTime?
-  submittedAt     DateTime?
-  reviewedAt      DateTime?
-  reviewedBy      String?
-  reviewNote      String? // เหตุผลที่แจ้งผู้สมัคร (กรณีไม่อนุมัติ/ระงับ)
-  adminNote       String? // บันทึกภายใน ไม่แสดงต่อผู้สมัคร
-  tokenVersion    Int               @default(0) // เพิ่มเมื่อเปลี่ยนรหัสผ่าน/ระงับ เพื่อให้ session เดิมหมดอายุ
-  failedLogins    Int               @default(0)
-  lockedUntil     DateTime?
-  lastLoginAt     DateTime?
-  emailOptOut     Boolean           @default(false) // ไม่รับอีเมลข่าวสาร (อีเมลระบบ เช่น รีเซ็ตรหัสผ่าน ยังส่งได้)
-  memberId           String?        @unique // ข้อมูลสมาชิกในทะเบียน (เว็บ 2 → ข้อมูลสมาชิก)
-  member             Member?        @relation(fields: [memberId], references: [id], onDelete: SetNull)
-  mustChangePassword Boolean        @default(false) // บัญชีที่ทีมสมาชิกสร้างให้ (รหัสเริ่มต้น) ต้องตั้งรหัสใหม่
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  tokens          SiteMemberToken[]
-  bookmarks       SiteBookmark[]
+  id                 String            @id @default(uuid())
+  email              String            @unique
+  passwordHash       String
+  name               String
+  phone              String?
+  birthdate          DateTime?
+  province           String?
+  guardianName       String?
+  guardianPhone      String?
+  answers            Json              @default("[]") // [{question, answer}] ตามเงื่อนไขขณะสมัคร
+  accepted           Json              @default("[]") // ข้อตกลงที่ยอมรับขณะสมัคร
+  status             String            @default("unverified")
+  emailVerifiedAt    DateTime?
+  submittedAt        DateTime?
+  reviewedAt         DateTime?
+  reviewedBy         String?
+  reviewNote         String? // เหตุผลที่แจ้งผู้สมัคร (กรณีไม่อนุมัติ/ระงับ)
+  adminNote          String? // บันทึกภายใน ไม่แสดงต่อผู้สมัคร
+  tokenVersion       Int               @default(0) // เพิ่มเมื่อเปลี่ยนรหัสผ่าน/ระงับ เพื่อให้ session เดิมหมดอายุ
+  failedLogins       Int               @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  emailOptOut        Boolean           @default(false) // ไม่รับอีเมลข่าวสาร (อีเมลระบบ เช่น รีเซ็ตรหัสผ่าน ยังส่งได้)
+  memberId           String?           @unique // ข้อมูลสมาชิกในทะเบียน (เว็บ 2 → ข้อมูลสมาชิก)
+  member             Member?           @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  mustChangePassword Boolean           @default(false) // บัญชีที่ทีมสมาชิกสร้างให้ (รหัสเริ่มต้น) ต้องตั้งรหัสใหม่
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  tokens             SiteMemberToken[]
+  bookmarks          SiteBookmark[]
 
   @@index([status, createdAt])
 }
 
 // ประวัติการจ่ายค่าบำรุงสมาชิก (บันทึกโดยกลุ่มงานสมาชิกในเว็บ 2)
 model MemberPayment {
-  id          String    @id @default(uuid())
-  memberId    String
-  member      Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  amount      Int // บาท
-  months      Int       @default(1) // จำนวนเดือนที่ครอบคลุม
-  periodStart DateTime? // เดือนแรกที่จ่าย (วันที่ 1 ของเดือน)
-  paidAt      DateTime // วันที่รับเงิน
-  method      String? // โอน / เงินสด / อื่น ๆ
-  note        String?
-  recordedBy  String?
+  id           String    @id @default(uuid())
+  memberId     String
+  member       Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  amount       Int // บาท
+  months       Int       @default(1) // จำนวนเดือนที่ครอบคลุม
+  periodStart  DateTime? // เดือนแรกที่จ่าย (วันที่ 1 ของเดือน)
+  paidAt       DateTime // วันที่รับเงิน
+  method       String? // โอน / เงินสด / อื่น ๆ
+  note         String?
+  recordedBy   String?
   // สมาชิกแจ้งชำระเองพร้อมสลิป (เว็บ 1) → pending จนทีมสมาชิกตรวจ; ทีมบันทึกเอง → confirmed
   status       String    @default("confirmed") // pending | confirmed | rejected
   slipPath     String? // ไฟล์สลิปใน storage (ส่วนตัว เปิดผ่าน API ของเว็บ 2 เท่านั้น)

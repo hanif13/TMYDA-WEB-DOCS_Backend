@@ -13,7 +13,7 @@ const VIEW_KEYS = new Set(PERMISSION_CATALOG.flatMap(g => g.permissions.filter(p
 export const viewOnly = (perms: string[]) => perms.filter(p => VIEW_KEYS.has(p));
 
 /** Endpoints that work without access to the year (own account, list of my years). */
-const PERSONAL = [/^\/api\/auth\/file-session$/, /^\/api\/users\/me(\/|$)/, /^\/api\/users\/permissions-catalog$/, /^\/api\/projects\/plans\/years$/];
+const PERSONAL = [/^\/api\/auth\/file-session$/, /^\/api\/events\/personal(\/|$)/, /^\/api\/events\/[^/]+\/reminders$/, /^\/api\/users\/me(\/|$)/, /^\/api\/users\/permissions-catalog$/, /^\/api\/projects\/plans\/years$/];
 export const isPersonalPath = (path: string) => PERSONAL.some(re => re.test(path));
 
 /** Endpoints allowed to name another year than the working one (they check rights themselves). */

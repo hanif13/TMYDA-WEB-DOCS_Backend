@@ -37,6 +37,7 @@ const PORT = process.env.PORT || 4000;
 
 // Middleware
 import { context } from './lib/context';
+import { startEventReminders } from './lib/event-reminders';
 
 // Security headers (no X-Powered-By, nosniff, HSTS …). Web 2 shows PDFs from /files inside an
 // iframe, so framing is allowed for the web-2 origins only (frame-ancestors) and the CSP is kept
@@ -114,6 +115,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 
 app.listen(PORT, () => {
     console.log(`🚀 Server is running on port ${PORT}`);
+    startEventReminders(); // calendar reminders, checked once a minute
 });
 
 export default app;
