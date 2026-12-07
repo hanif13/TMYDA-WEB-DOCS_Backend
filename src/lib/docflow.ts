@@ -106,9 +106,15 @@ async function chainParts(req: RequestRow) {
     const titles = new Map(await Promise.all(roles.map(async r => [r, conf.find(s => s.key === r)?.title ?? await stepTitle(type, year, r)] as const)));
     const title = (role: string) => titles.get(role) ?? DEFAULT_TITLE[role as StepRole] ?? role;
     const done = (role: string) => steps.find(s => s.role === role && s.status === 'approved');
+    // Steps set to a named person show that person's name and position before they sign
+    // (the step keeps the person it was submitted with; a preview follows the current settings).
+    const namedId = (role: string) => (steps.length ? steps.find(s => s.role === role)?.assigneeId : conf.find(s => s.key === role && s.by === 'person')?.userId) ?? null;
+    const named = new Map(await Promise.all(roles.filter(r => r !== 'transfer' && !done(r) && namedId(r)).map(async r => [r, await personInYear(namedId(r), year)] as const)));
     const approvals: Approval[] = roles.filter(r => r !== 'transfer').map(role => {
         const s = done(role);
-        return { role: title(role), person: s ? { name: s.actorName ?? '', position: s.actorPosition, signatureUrl: s.signatureUrl, date: s.actedAt } : null };
+        if (s) return { role: title(role), person: { name: s.actorName ?? '', position: s.actorPosition, signatureUrl: s.signatureUrl, date: s.actedAt } };
+        const p = named.get(role);
+        return { role: title(role), person: p ? { name: p.name, position: p.position } : null };
     });
     const fields = req.fields ?? {};
     const profile = req.id === 'preview' ? null : await personOf(req.requestedById, req.thaiYear);

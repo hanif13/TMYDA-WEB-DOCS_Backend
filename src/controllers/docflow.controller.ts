@@ -12,7 +12,7 @@ import { deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { SIGNER_FLOW, chainOf, issueRequest, openRevision, reissue, renderRequest, revisionsOf, sameDept, type Revision } from '../lib/docflow';
 import { DOC_TYPES, typeId } from '../lib/pdf/templates';
 import { notifyIssued, notifyPending, notifyReturned } from '../lib/doc-notify';
-import { DEFAULT_TITLE, DEFAULT_TYPES, ROLE_LABEL, ROLE_PERMISSION, STEP_ROLES, getYearFlow, maySign, mayActOnStep, resetYearFlow, saveYearFlow, stepTitle } from '../lib/docflow-config';
+import { DEFAULT_TITLE, DEFAULT_TYPES, ROLE_LABEL, ROLE_PERMISSION, STEP_ROLES, chainSteps, getYearFlow, maySign, mayActOnStep, resetYearFlow, saveYearFlow, stepTitle } from '../lib/docflow-config';
 
 const fail = (res: Response, err: unknown, msg: string) => {
     console.error(msg, err);
@@ -115,9 +115,17 @@ export const submitRequest = async (req: AuthRequest, res: Response) => {
         const chain = await chainOf(type, r.thaiYear);
         if (!chain) return res.status(400).json({ error: 'เอกสารประเภทนี้ให้ฝ่ายเลขาออกเอกสารโดยตรง' });
         if (!r.steps.length) {
-            // First submission: build the chain, first step waits for approval
+            // First submission: build the chain, first step waits for approval.
+            // Steps set to a named person are assigned to that account (only they can act on it).
+            const conf = (await chainSteps(type, r.thaiYear)) ?? [];
+            const assignee = (role: string) => conf.find(c => c.key === role && c.by === 'person')?.userId ?? null;
+            const named = chain.map(assignee).filter((x): x is string => !!x);
+            if (named.length) {
+                const found = await prisma.user.findMany({ where: { id: { in: named } }, select: { id: true } });
+                if (found.length !== new Set(named).size) return res.status(400).json({ error: 'ผู้อนุมัติที่ตั้งไว้บางคนไม่มีในระบบแล้ว กรุณาแจ้งผู้ดูแลระบบให้แก้การตั้งค่าการอนุมัติ' });
+            }
             await prisma.$transaction([
-                ...chain.map((role, i) => prisma.approvalStep.create({ data: { requestId: r.id, step: i + 1, role, status: i === 0 ? 'pending' : 'waiting' } })),
+                ...chain.map((role, i) => prisma.approvalStep.create({ data: { requestId: r.id, step: i + 1, role, assigneeId: assignee(role), status: i === 0 ? 'pending' : 'waiting' } })),
                 prisma.documentRequest.update({ where: { id: r.id }, data: { status: 'รออนุมัติ' } }),
             ]);
         } else {
@@ -405,7 +413,7 @@ const yearParam = (req: AuthRequest) => {
 };
 
 async function flowPayload(year: number) {
-    const [flow, units, savedRows] = await Promise.all([
+    const [flow, units, savedRows, people] = await Promise.all([
         getYearFlow(year),
         prisma.department.findMany({
             where: { thaiYear: year, isActive: true },
@@ -413,7 +421,14 @@ async function flowPayload(year: number) {
             select: { name: true, subDepartments: { where: { isActive: true }, orderBy: [{ order: 'asc' }, { createdAt: 'asc' }], select: { name: true } } },
         }),
         prisma.siteSetting.findMany({ where: { key: { startsWith: 'docflowConfig:' } }, select: { key: true } }),
+        // everyone working in the year — for steps set to a named person
+        prisma.userYear.findMany({
+            where: { thaiYear: year },
+            select: { access: true, position: true, subDepartment: true, permissions: true, department: { select: { name: true } }, user: { select: { id: true, name: true, role: true, position: true, signatureUrl: true } } },
+        }),
     ]);
+    const approvalPerms = new Set(['documents.sign', ...Object.values(ROLE_PERMISSION)]);
+    const supers = await prisma.user.findMany({ where: { role: 'SUPER_ADMIN' }, select: { id: true, name: true, position: true, signatureUrl: true } });
     return {
         year,
         saved: flow.saved,
@@ -423,6 +438,19 @@ async function flowPayload(year: number) {
         roles: STEP_ROLES.filter(r => r !== 'unit_head').map(role => ({ role, label: ROLE_LABEL[role], defaultTitle: DEFAULT_TITLE[role], permission: ROLE_PERMISSION[role] })),
         /** the year's structure: units and their positions */
         units: units.map(u => ({ name: u.name, positions: u.subDepartments.map(s => s.name) })),
+        /** people of the year who can be named on a step, with their unit, position and approval rights */
+        people: [
+            ...people.filter(p => p.user.name.trim()).map(p => ({
+                id: p.user.id, name: p.user.name.trim(), unit: p.department?.name ?? null,
+                position: p.position || p.subDepartment || p.user.position || null,
+                viewOnly: p.access === 'view', hasSignature: !!p.user.signatureUrl, superAdmin: p.user.role === 'SUPER_ADMIN',
+                rights: p.access === 'view' ? [] : p.permissions.filter(x => approvalPerms.has(x) || x === 'all'),
+            })),
+            // super admins work in every year even without a row for it
+            ...supers.filter(s => !people.some(p => p.user.id === s.id)).map(s => ({
+                id: s.id, name: s.name.trim(), unit: null, position: s.position, viewOnly: false, hasSignature: !!s.signatureUrl, superAdmin: true, rights: ['all'],
+            })),
+        ].sort((a, b) => a.name.localeCompare(b.name, 'th')),
         /** years that have their own settings (to copy from) */
         savedYears: savedRows.map(r => parseInt(r.key.split(':')[1], 10)).filter(Number.isFinite).sort((a, b) => b - a),
     };

@@ -11,6 +11,8 @@
 //                     picked for that unit, anyone there holding "approve.unit_head")
 //      - positions  : anyone placed in one of the chosen positions that year
 //      - role       : anyone holding the role's permission (the original way)
+//      - person     : one named account picked by the super admin; their name is printed in the
+//                     step's box from the start and only they can act on it (ApprovalStep.assigneeId)
 //    Step "transfer" (finance sends the money and attaches the slip) is always last.
 //  • signer types (letters, announcements, orders): the requester picks one signer; with
 //    signerPositions set, only people in those positions are offered (otherwise holders of
@@ -58,9 +60,10 @@ export type PositionRef = { unit: string; position: string };
 export type StepConf = {
     key: string;                 // stored on ApprovalStep.role: 'unit_head', 'transfer', an original role, or 'p_…'
     title: string;               // box heading on the PDF / name in the inbox
-    by: 'unit_head' | 'positions' | 'role';
+    by: 'unit_head' | 'positions' | 'role' | 'person';
     role?: StepRole;             // by = role
     positions: PositionRef[];    // by = positions
+    userId?: string;             // by = person
 };
 export type TypeConf = { mode: 'chain' | 'signer' | 'direct'; steps: StepConf[]; signerPositions: PositionRef[] };
 export type YearFlow = { types: Record<string, TypeConf>; unitHeads: Record<string, string[]>; saved: boolean };
@@ -97,21 +100,23 @@ function cleanType(type: string, input: any): { conf: TypeConf } | { error: stri
     if (base.mode === 'signer') return { conf: { ...base, signerPositions: positions(input?.signerPositions) } };
     const steps: StepConf[] = [];
     for (const s of (Array.isArray(input?.steps) ? input.steps : []).slice(0, 10)) {
-        const by = s?.by === 'unit_head' || s?.by === 'positions' || s?.by === 'role' ? s.by : null;
+        const by = s?.by === 'unit_head' || s?.by === 'positions' || s?.by === 'role' || s?.by === 'person' ? s.by : null;
         if (!by) return { error: `${name}: ผู้อนุมัติของขั้นไม่ถูกต้อง` };
         const isTransfer = s?.key === 'transfer';
         let key: string;
         let role: StepRole | undefined;
-        if (by === 'unit_head') key = 'unit_head';
-        else if (by === 'role') {
+        if (by === 'role') {
             role = (isTransfer ? 'transfer' : s?.role) as StepRole;
             if (!STEP_ROLES.includes(role) || role === 'unit_head') return { error: `${name}: สิทธิ์ของขั้นไม่ถูกต้อง` };
             key = role;
-        } else key = isTransfer ? 'transfer' : /^p_[a-z0-9]{4,20}$/.test(String(s?.key)) ? String(s.key) : `p_${Math.random().toString(36).slice(2, 10)}`;
+        } else if (by === 'unit_head') key = 'unit_head';
+        else key = isTransfer ? 'transfer' : /^p_[a-z0-9]{4,20}$/.test(String(s?.key)) ? String(s.key) : `p_${Math.random().toString(36).slice(2, 10)}`;
         if (steps.some(x => x.key === key)) return { error: `${name}: มีขั้นซ้ำกัน (${key === 'unit_head' ? 'หัวหน้าหน่วยงาน' : DEFAULT_TITLE[key as StepRole] ?? key})` };
         const pos = by === 'positions' ? positions(s?.positions) : [];
         if (by === 'positions' && !pos.length) return { error: `${name}: เลือกตำแหน่งผู้อนุมัติของขั้นที่ ${steps.length + 1}` };
-        steps.push({ key, by, role, positions: pos, title: text(s?.title, 120) || (role ? DEFAULT_TITLE[role] : '') || (key === 'unit_head' ? DEFAULT_TITLE.unit_head : key === 'transfer' ? DEFAULT_TITLE.transfer : 'ผู้อนุมัติ') });
+        const userId = by === 'person' ? text(s?.userId, 64) : '';
+        if (by === 'person' && !userId) return { error: `${name}: เลือกผู้อนุมัติ (บุคคล) ของขั้นที่ ${steps.length + 1}` };
+        steps.push({ key, by, role, positions: pos, ...(userId ? { userId } : {}), title: text(s?.title, 120) || (role ? DEFAULT_TITLE[role] : '') || (key === 'unit_head' ? DEFAULT_TITLE.unit_head : key === 'transfer' ? DEFAULT_TITLE.transfer : 'ผู้อนุมัติ') });
     }
     if (!steps.some(s => s.key !== 'transfer')) return { error: `${name}: ต้องมีขั้นอนุมัติอย่างน้อย 1 ขั้น` };
     const t = steps.findIndex(s => s.key === 'transfer');
@@ -154,6 +159,17 @@ export async function saveYearFlow(year: number, input: any): Promise<{ value: Y
         const r = input?.types?.[type] ? cleanType(type, input.types[type]) : { conf: DEFAULT_TYPES[type] };
         if ('error' in r) return r;
         types[type] = r.conf;
+    }
+    // a person step must name an existing account that works in that year
+    const picked = [...new Set(Object.values(types).flatMap(t => t.steps.filter(x => x.by === 'person').map(x => x.userId!)))];
+    if (picked.length) {
+        // working in the year with edit access (view-only cannot approve), or a super admin
+        const [rows, supers] = await Promise.all([
+            prisma.userYear.findMany({ where: { thaiYear: year, userId: { in: picked }, access: { not: 'view' } }, select: { userId: true } }),
+            prisma.user.findMany({ where: { id: { in: picked }, role: 'SUPER_ADMIN' }, select: { id: true } }),
+        ]);
+        const missing = picked.filter(id => !rows.some(o => o.userId === id) && !supers.some(u => u.id === id));
+        if (missing.length) return { error: 'ผู้อนุมัติบางคนที่เลือกไม่มีในระบบ ไม่ได้อยู่ในปีการทำงานนี้ หรือมีสิทธิ์แค่ดูอย่างเดียว' };
     }
     const value = { types, unitHeads: cleanHeads(input?.unitHeads) };
     await prisma.siteSetting.upsert({ where: { key: keyOf(year) }, create: { key: keyOf(year), value: value as any }, update: { value: value as any } });
@@ -202,6 +218,7 @@ export async function mayActOnStep(
     const has = (perm: string) => (user.isSuper ? user.permissions : me?.permissions ?? []).some(p => p === perm || p === 'all');
     // a step the settings no longer have: the original role rule, or the super admin
     if (!step) return STEP_ROLES.includes(key as StepRole) ? has(ROLE_PERMISSION[key]) && (key !== 'unit_head' || (!!me?.unit && sameDept(request.department, me.unit))) : user.isSuper;
+    if (step.by === 'person') return user.userId === step.userId;
     if (step.by === 'positions') return inPositions(step.positions, me?.unit, me?.position);
     if (step.by === 'role') return has(ROLE_PERMISSION[step.role ?? key]);
     // unit head of the requester's unit
