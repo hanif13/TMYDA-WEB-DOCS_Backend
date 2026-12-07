@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { limiter, rejectUnsafeLinks } from '../lib/security';
+import { resolveFacebookLinks } from '../lib/facebook-video';
 import { authenticateToken, authorizePermission } from '../middleware/auth.middleware';
 import * as site from '../controllers/site.controller';
 import * as content from '../controllers/site-content.controller';
@@ -10,7 +11,8 @@ export const siteAdminRoutes = Router();
 // every link an admin types (buttons, partners, map, banners, social pages) must be a safe web link
 siteAdminRoutes.use(rejectUnsafeLinks);
 const view = [authenticateToken as any, authorizePermission('website.view') as any];
-const edit = [authenticateToken as any, authorizePermission('website.edit') as any];
+// signed-in editors only; Facebook share links in video fields become the real address (lib/facebook-video)
+const edit = [authenticateToken as any, authorizePermission('website.edit') as any, resolveFacebookLinks as any];
 const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 siteAdminRoutes.get('/settings', ...view, site.getSettings);
