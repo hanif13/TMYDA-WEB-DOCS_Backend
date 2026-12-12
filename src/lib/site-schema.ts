@@ -197,7 +197,8 @@ export const CONTENT_TYPES: Record<string, { label: string; categories?: string[
     },
     video: {
         label: 'วิดีโอแนะนำ',
-        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's', categories: 'S', tags: 'S' },
+        // categories = หมวดหมู่ (several) · program = รายการ (one) · episode = ตอน (optional, ordered) — lib/video-programs
+        data: { description: 's', access: 's', duration: 's', youtubeUrl: 's', tone: 's', categories: 'S', program: 's', episode: 's', tags: 'S' },
     },
     qa: { label: 'Youth Care Q&A', data: { answer: 's', categories: 'S', tags: 'S' } },
     recommended: { label: 'รายการแนะนำ', data: { kind: 's', source: 's', description: 's', url: 's', categories: 'S', tags: 'S' } },

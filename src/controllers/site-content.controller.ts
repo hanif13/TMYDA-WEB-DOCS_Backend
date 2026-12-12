@@ -8,6 +8,7 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { collectStorageUrls, deleteUnreferencedFiles } from '../lib/storage-cleanup';
 import { CATEGORY_TYPES, categoryListSpec, clean, CONTENT_TYPES, THREAD_STATUSES, WEBBOARDS } from '../lib/site-schema';
+import { cleanName as cleanProgramName, episodesFromTags, getPrograms, rewriteVideos, savePrograms } from '../lib/video-programs';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const optStr = (v: unknown) => str(v) || null;
@@ -50,6 +51,11 @@ function contentFields(type: string, body: any): { error: string } | { fields: a
         const cats: string[] = Array.from(new Set<string>(data.categories?.length ? data.categories : category ? [category] : []));
         data.categories = cats;
         category = cats[0] ?? null;
+    }
+    if (type === 'video') {
+        // one programme; an episode only together with its programme
+        data.program = cleanProgramName(data.program);
+        data.episode = data.program ? cleanProgramName(data.episode) : '';
     }
     return {
         fields: {
@@ -281,8 +287,10 @@ export const publicContentDetail = async (req: Request, res: Response) => {
             select: publicContentSelect,
         });
         if (!item) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+        // videos: others of the same programme (รายการ); everything else: the same category
+        const program = type === 'video' ? str((item.data as any)?.program) : '';
         const related = await prisma.siteContent.findMany({
-            where: { type, isPublished: true, category: item.category, id: { not: item.id } },
+            where: { type, isPublished: true, id: { not: item.id }, ...(program ? { data: { path: ['program'], equals: program } } : { category: item.category }) },
             orderBy: contentOrder, take: 3, select: publicContentSelect,
         });
         res.json({ ...redactForPublic(item), related: related.map(redactForPublic) });
@@ -458,4 +466,65 @@ export const countView = async (req: Request, res: Response) => {
          RETURNING (data->>'views')::int AS views`;
         res.json({ ok: rows.length > 0, views: rows[0]?.views ?? null });
     } catch (e) { fail(res, e, 'นับการเข้าชมไม่สำเร็จ'); }
+};
+
+// ─── Video programmes and episodes (รายการ / ตอน) — lib/video-programs ───
+/** GET /api/site/video-programs and /api/public/video-programs */
+export const listVideoPrograms = async (_req: Request, res: Response) => {
+    try { res.json(await getPrograms()); } catch (e) { fail(res, e, 'โหลดรายการวิดีโอไม่สำเร็จ'); }
+};
+
+/** PUT /api/site/video-programs  body: { programs: [{ name, episodes: [] }] } — add, reorder (also episodes) */
+export const putVideoPrograms = async (req: AuthRequest, res: Response) => {
+    try {
+        if (!Array.isArray(req.body?.programs)) return res.status(400).json({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' });
+        res.json(await savePrograms(req.body.programs));
+    } catch (e) { fail(res, e, 'บันทึกรายการวิดีโอไม่สำเร็จ'); }
+};
+
+/** POST /api/site/video-programs/rename  body: { program, to } or { program, episode, to } — renamed on every video too */
+export const renameVideoProgram = async (req: AuthRequest, res: Response) => {
+    try {
+        const program = cleanProgramName(req.body?.program), episode = cleanProgramName(req.body?.episode), to = cleanProgramName(req.body?.to);
+        if (!program || !to) return res.status(400).json({ error: 'ระบุชื่อเดิมและชื่อใหม่' });
+        const list = await getPrograms();
+        const p = list.find(x => x.name === program);
+        if (!p) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+        if (episode) {
+            if (p.episodes.includes(to) && to !== episode) return res.status(409).json({ error: 'มีตอนชื่อนี้ในรายการนี้แล้ว' });
+            p.episodes = p.episodes.map(e => (e === episode ? to : e));
+            await savePrograms(list);
+            await rewriteVideos({ program, episode }, { episode: to });
+        } else {
+            if (list.some(x => x.name === to) && to !== program) return res.status(409).json({ error: 'มีรายการชื่อนี้แล้ว' });
+            p.name = to;
+            await savePrograms(list);
+            await rewriteVideos({ program }, { program: to });
+        }
+        res.json(await getPrograms());
+    } catch (e) { fail(res, e, 'เปลี่ยนชื่อไม่สำเร็จ'); }
+};
+
+/** POST /api/site/video-programs/delete  body: { program } or { program, episode } — videos stay, only lose it */
+export const deleteVideoProgram = async (req: AuthRequest, res: Response) => {
+    try {
+        const program = cleanProgramName(req.body?.program), episode = cleanProgramName(req.body?.episode);
+        if (!program) return res.status(400).json({ error: 'ระบุรายการ' });
+        if (episode) await rewriteVideos({ program, episode }, { episode: '' });
+        else await rewriteVideos({ program }, { program: '', episode: '' });
+        const list = (await getPrograms())
+            .map(p => (episode && p.name === program ? { ...p, episodes: p.episodes.filter(e => e !== episode) } : p))
+            .filter(p => episode || p.name !== program);
+        res.json(await savePrograms(list));
+    } catch (e) { fail(res, e, 'ลบไม่สำเร็จ'); }
+};
+
+/** POST /api/site/video-programs/episodes-from-tags  body: { program, dryRun? } */
+export const videoEpisodesFromTags = async (req: AuthRequest, res: Response) => {
+    try {
+        const program = cleanProgramName(req.body?.program);
+        if (!program) return res.status(400).json({ error: 'ระบุรายการ' });
+        const r = await episodesFromTags(program, req.body?.dryRun === true);
+        res.json({ ...r, programs: await getPrograms() });
+    } catch (e) { fail(res, e, 'สร้างตอนจากแท็กไม่สำเร็จ'); }
 };
